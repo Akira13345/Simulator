@@ -64,6 +64,41 @@ pub fn line(c: &Canvas, ends: [Pos2; 2], stroke: Stroke, dashed: bool) {
     }
 }
 
+/// Part of a line that lies inside the video circle.
+pub fn segment(c: &Canvas, ends: [Pos2; 2], stroke: Stroke, dashed: bool) {
+    let [from, to] = ends;
+    let length = from.distance(to);
+    if length < 0.1 {
+        return;
+    }
+    let out = (to - from) / length;
+    if let Some((enter, leave)) = chord(from, out) {
+        let (first, last) = (enter.max(0.0), leave.min(length));
+        if first < last {
+            line(c, [from + out * first, from + out * last], stroke, dashed);
+        }
+    }
+}
+
+/// Closed shape around the given corners.
+pub fn outline(c: &Canvas, corners: &[Pos2], stroke: Stroke, dashed: bool) {
+    let points: Vec<Pos2> = corners
+        .iter()
+        .chain(corners.first())
+        .map(|&corner| c.to_screen(corner))
+        .collect();
+    if dashed {
+        c.add(Shape::dashed_line(&points, stroke, 4.0, 3.0));
+    } else {
+        c.add(Shape::line(points, stroke));
+    }
+}
+
+/// Square around the video circle.
+pub fn circle_area() -> egui::Rect {
+    egui::Rect::from_center_size(CENTRE, vec2(2.0, 2.0) * RADIUS)
+}
+
 pub fn inside(at: Pos2) -> bool {
     at.distance(CENTRE) < RADIUS
 }

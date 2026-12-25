@@ -43,6 +43,11 @@ impl Random {
         (self.next() >> 11) as f64 / (1u64 << 53) as f64
     }
 
+    /// Random number of mean zero and standard deviation one.
+    pub fn normal(&mut self) -> f64 {
+        (0..12).map(|_| self.unit()).sum::<f64>() - 6.0
+    }
+
     /// Random power of mean one, averaged over a few pulses.
     fn power(&mut self) -> f64 {
         let sum: f64 = (0..PULSES).map(|_| -(1.0 - self.unit()).ln()).sum();

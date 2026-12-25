@@ -1,5 +1,6 @@
 //! Radar screen, laid out like a BridgeMaster E.
 
+mod arpa;
 mod canvas;
 mod gpu;
 mod measure;
@@ -19,6 +20,7 @@ use sim::geo::{KNOT, NM, wrap_tau};
 use sim::{Vec2, World};
 
 use crate::format;
+use arpa::Arpa;
 use canvas::{Canvas, Keys, area};
 use gpu::{Colours, Placement, Uploads};
 use measure::{Grab, Pick};
@@ -35,6 +37,7 @@ pub use gpu::install;
 enum Page {
     #[default]
     None,
+    Arpa,
     Brilliance,
     IndexLines,
     Navigation,
@@ -93,6 +96,7 @@ pub struct RadarScreen {
     /// Heading line and all other drawings hidden while HL is held down.
     synthetics_hidden: bool,
     tools: Tools,
+    arpa: Arpa,
     /// Action waiting for a click in the video circle.
     picking: Option<Pick>,
     /// Index line held by the mouse.
@@ -113,6 +117,7 @@ impl Default for RadarScreen {
             cursor_data: CursorData::Both,
             synthetics_hidden: false,
             tools: Tools::default(),
+            arpa: Arpa::default(),
             picking: None,
             grab: None,
             prompt: None,
@@ -161,6 +166,11 @@ impl RadarScreen {
             },
         };
         self.picture(c, &chart, world, radar);
+        // The picture comes first: whatever is drawn over it has priority.
+        self.use_picture(c, &chart, turn);
+        if transmitting {
+            self.point_at_targets(c, &chart, world, radar);
+        }
         self.transceiver_fields(c, radar);
         self.receiver_fields(c, world.time(), radar);
         self.navigation_fields(c, world, radar);
@@ -168,11 +178,15 @@ impl RadarScreen {
             self.off_centre(c, &chart, world, radar);
         }
         self.marker_fields(c, radar);
-        self.use_tools(c, &chart, turn);
+        self.use_handles(c, &chart, turn);
         if !self.synthetics_hidden {
             self.draw_tools(c, &chart, turn, radar);
+            self.draw_targets(c, &chart, world, radar);
         }
         let exit = self.menu_page(c, radar);
+        if self.page == Page::None {
+            self.target_box(c, world, radar);
+        }
         self.draw_prompt(c);
 
         let cursor = c
@@ -241,6 +255,7 @@ impl RadarScreen {
                     Value::ManualSpeed => 0.1,
                     Value::Tuning => 0.002,
                     Value::Ebl(_) | Value::IndexBearing => 0.2,
+                    Value::VectorTime => 0.05,
                     Value::Vrm(_) | Value::IndexRange => radar.settings.range_scale() / 400.0,
                     _ => return,
                 };
@@ -259,6 +274,7 @@ impl RadarScreen {
             Value::Tuning => radar.settings.tuning,
             Value::Ebl(i) => self.tools.markers[i].bearing.to_degrees(),
             Value::Vrm(i) => self.tools.markers[i].range / NM,
+            Value::VectorTime => self.arpa.vector_time,
             Value::IndexRange => self.edited().map_or(0.0, |l| l.offset.abs() / NM),
             Value::IndexBearing => self.edited().map_or(0.0, |l| l.bearing.to_degrees()),
             Value::Gain | Value::Rain | Value::Sea | Value::Brilliance(_) => 0.0,
@@ -277,6 +293,9 @@ impl RadarScreen {
             Value::Tuning => radar.settings.tuning = number.clamp(0.0, 1.0),
             Value::Ebl(i) => self.tools.markers[i].bearing = wrap_tau(number.to_radians()),
             Value::Vrm(i) => self.tools.markers[i].range = number.clamp(0.0, 99.0) * NM,
+            Value::VectorTime => {
+                self.arpa.vector_time = number.clamp(0.0, arpa::LONGEST_TIME);
+            }
             Value::IndexRange => {
                 if let Some(line) = self.tools.edited_line() {
                     line.set_range(number.clamp(0.0, 99.0) * NM);
@@ -606,6 +625,7 @@ impl RadarScreen {
         self.mode_fields(c, world, radar);
         self.speed_fields(c, world, radar);
         if radar.settings.transmitting {
+            self.vector_fields(c, radar);
             self.trail_field(c, radar);
         }
 
@@ -865,13 +885,15 @@ impl RadarScreen {
         }
         self.tool_keys(c, place(1, 0), place(2, 0), range_scale);
         // Keys without a function yet are never highlighted.
-        for (column, row, name) in [
-            (0, 0, "AZ"),
-            (0, 1, "ARPA"),
-            (0, 2, "TRIAL"),
-            (1, 2, "MAPS"),
-        ] {
+        for (column, row, name) in [(0, 0, "AZ"), (0, 2, "TRIAL"), (1, 2, "MAPS")] {
             c.label(place(column, row), name, 25.0);
+        }
+        let clicks = c.key("ARPA", place(0, 1), "ARPA", 25.0, Keys::Both);
+        if clicks.left {
+            self.page = Page::Arpa;
+        }
+        if clicks.right {
+            self.arpa.shown = !self.arpa.shown;
         }
         if c.key("SYSTEM", place(1, 1), "SYSTEM", 25.0, Keys::Left)
             .left
@@ -891,20 +913,24 @@ impl RadarScreen {
     }
 
     /// Fixed menu above the soft keys. Returns true to leave the radar.
-    fn menu_page(&mut self, c: &mut Canvas, radar: &Scanner) -> bool {
+    fn menu_page(&mut self, c: &mut Canvas, radar: &mut Scanner) -> bool {
         let line = |row: usize| {
             let top = 433.0 + 27.0 * row as f32;
             area(1210.0, top, 1473.0, top + 26.0)
         };
         let (title, close) = match self.page {
             Page::None => return false,
+            Page::Arpa => ("ARPA", "EXIT ARPA"),
             Page::Brilliance => ("BRILLIANCE", "EXIT BRILLIANCE"),
             Page::Navigation => ("NAVIGATION", "EXIT NAVIGATION"),
             Page::System => ("SYSTEM", "EXIT SYSTEM"),
             Page::IndexLines => ("EDIT INDEX LINES", "EXIT EDIT LINES"),
             Page::Tools => ("TOOLS", "EXIT TOOLS"),
         };
-        c.frame(MENU, c.palette.text);
+        // The keys of the ARPA menu are below its box.
+        let below = self.page == Page::Arpa;
+        let bottom = if below { 602.0 } else { MENU.bottom() };
+        c.frame(MENU.with_max_y(bottom), c.palette.text);
         c.text(
             pos2(1341.0, 412.0),
             Align2::CENTER_CENTER,
@@ -916,8 +942,11 @@ impl RadarScreen {
         let mut exit = false;
         match self.page {
             Page::None => {}
+            Page::Arpa => self.arpa_menu(c, line, radar),
             Page::Brilliance => {
-                let clicks = c.line(self.brilliance.level.name(), line(0), "", Keys::Both);
+                let clicks = c.react("LEVEL", line(0), Keys::Both);
+                let colour = c.text_colour(clicks.hovered);
+                c.pair(line(0), self.brilliance.level.name(), "", colour);
                 if clicks.left {
                     self.brilliance.cycle_night();
                 }
@@ -928,7 +957,10 @@ impl RadarScreen {
                     let r = line(row + 1);
                     let value = Value::Brilliance(part);
                     c.bar(r, *self.brilliance.part(part), self.hold.adjusts(value));
-                    if c.line(part.name(), r, "", Keys::Left).left {
+                    // Some parts are named like a soft key.
+                    let clicks = c.react(&format!("BRILL {}", part.name()), r, Keys::Left);
+                    c.pair(r, part.name(), "", c.text_colour(clicks.hovered));
+                    if clicks.left {
                         self.hold.adjust(value, Some(r), c);
                     }
                 }
@@ -951,13 +983,9 @@ impl RadarScreen {
             Page::Tools => self.tools_menu(c, line, radar),
             Page::System => exit = c.line("EXIT", line(0), "", Keys::Left).left,
         }
-        let bottom = area(
-            MENU.left(),
-            MENU.bottom() - 34.0,
-            MENU.right(),
-            MENU.bottom(),
-        );
-        if c.key(close, bottom, close, 23.0, Keys::Left).left || exit {
+        let top = if below { 612.0 } else { MENU.bottom() - 34.0 };
+        let r = area(MENU.left(), top, MENU.right(), top + 34.0);
+        if c.key(close, r, close, 23.0, Keys::Left).left || exit {
             self.page = Page::None;
             self.tools.editing = None;
             self.picking = None;
@@ -1057,6 +1085,7 @@ fn value_title(value: Value) -> &'static str {
         Value::Drift => "DRIFT",
         Value::Ebl(_) | Value::IndexBearing => "BEARING",
         Value::Vrm(_) | Value::IndexRange => "RANGE",
+        Value::VectorTime => "MINUTES",
         Value::Gain | Value::Rain | Value::Sea | Value::Tuning | Value::Brilliance(_) => "",
     }
 }

@@ -42,6 +42,7 @@ pub enum Value {
     Vrm(usize),
     IndexRange,
     IndexBearing,
+    VectorTime,
 }
 
 /// How the mouse changes the value being adjusted.

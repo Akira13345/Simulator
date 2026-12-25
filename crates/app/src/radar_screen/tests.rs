@@ -131,10 +131,10 @@ fn brilliance_menu_dims_the_display() {
     let mut h = transmitting();
     click(&mut h, "BRILL");
     assert_eq!(screen(&h).page, Page::Brilliance);
-    click(&mut h, "DAY");
+    click(&mut h, "LEVEL");
     assert_eq!(screen(&h).brilliance.level, Level::Night1);
     click(&mut h, "BRILLIANCE -");
-    click(&mut h, "CURSOR");
+    click(&mut h, "BRILL CURSOR");
     let bar = h.get_by_label_contains("Radar").rect();
     h.hover_at(bar.center());
     h.run();
@@ -485,4 +485,79 @@ fn rotating_cursor_turns_by_its_end() {
     let bearing = screen(&h).tools.cursor.bearing.to_degrees();
     assert!((bearing - 45.0).abs() < 1.0, "{bearing}");
     screenshot(&mut h, "rotating_cursor");
+}
+
+/// Point of the window over a target of the exercise, while own ship is at
+/// the centre and the display is north-up or heading north.
+fn over_target(h: &Test, name: &str) -> Pos2 {
+    let world = &h.state().world;
+    let target = world.targets.iter().find(|t| t.name == name);
+    let from_own = target.expect("the target exists").position() - world.own.position();
+    let place = from_own * (1.0 / h.state().radar.settings.range_metres());
+    in_circle(h, place.x as f32, place.y as f32)
+}
+
+fn acquire(h: &mut Test, name: &str) {
+    let at = over_target(h, name);
+    click_at(h, at);
+}
+
+#[test]
+fn a_click_acquires_a_target_and_shows_its_data() {
+    let mut h = transmitting();
+    acquire(&mut h, "Rattrapé");
+    acquire(&mut h, "Pêcheur");
+    assert_eq!(h.state().radar.tracker.tracks().len(), 2);
+    assert_eq!(screen(&h).arpa.selected, Some(2));
+    sail(&mut h, 10.0);
+    screenshot(&mut h, "acquired");
+    sail(&mut h, 110.0);
+    acquire(&mut h, "Rattrapé");
+    assert_eq!(h.state().radar.tracker.tracks().len(), 2, "only selected");
+    assert_eq!(screen(&h).arpa.selected, Some(1));
+    screenshot(&mut h, "tracked");
+
+    let at = over_target(&h, "Pêcheur");
+    h.hover_at(at);
+    let secondary = eframe::egui::PointerButton::Secondary;
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: at,
+            button: secondary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.run();
+    }
+    assert!(h.state().radar.tracker.get(2).is_none());
+}
+
+#[test]
+fn vectors_are_true_or_relative() {
+    let mut h = transmitting();
+    acquire(&mut h, "Rattrapé");
+    sail(&mut h, 60.0);
+    click(&mut h, "VECTORS");
+    assert!(screen(&h).arpa.true_vectors);
+    right_click(&mut h, "VECTOR TIME");
+    h.event(Event::Text("12".to_owned()));
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(screen(&h).arpa.vector_time, 12.0);
+    screenshot(&mut h, "true_vectors");
+}
+
+#[test]
+fn arpa_menu_counts_and_cancels_targets() {
+    let mut h = transmitting();
+    acquire(&mut h, "Rattrapé");
+    click(&mut h, "ARPA");
+    screenshot(&mut h, "arpa_menu");
+    click(&mut h, "TARGET ID");
+    assert!(!screen(&h).arpa.numbers);
+    click(&mut h, "CANCEL ALL TARGETS");
+    assert!(h.state().radar.tracker.tracks().is_empty());
+    click(&mut h, "EXIT ARPA");
+    right_click(&mut h, "ARPA");
+    assert!(!screen(&h).arpa.shown);
 }

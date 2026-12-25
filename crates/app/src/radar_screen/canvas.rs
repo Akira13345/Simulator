@@ -20,7 +20,7 @@ pub const SIZE: Vec2 = vec2(1497.0, 1116.0);
 const FONT_FILE: &str = "/System/Library/Fonts/Supplemental/Arial Bold.ttf";
 const FONT: &str = "radar";
 
-/// Loads the lettering. Falls back to the standard font of the application.
+/// Loads the lettering Falls back to the standard font of the application.
 pub fn install_font(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     let mut family = Vec::new();
@@ -155,6 +155,15 @@ impl<'a> Canvas<'a> {
             held: response.is_pointer_button_down_on(),
             hovered: response.hovered(),
         }
+    }
+
+    /// Area of the picture that can be clicked. The cursor shown there has no
+    /// room for the mouse keys.
+    pub fn click_area(&mut self, name: &str, r: Rect) -> Clicks {
+        let offered = self.offered;
+        let clicks = self.react(name, r, Keys::Both);
+        self.offered = offered;
+        clicks
     }
 
     /// Something round that can be dragged. Returns where the mouse takes it.

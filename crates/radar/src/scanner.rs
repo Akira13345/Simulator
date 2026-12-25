@@ -7,10 +7,12 @@ use sim::geo::wrap_pi;
 use sim::{Vec2, World};
 
 use crate::clutter::Clutter;
+use crate::contact::Contact;
 use crate::echo::{self, Antenna, EchoPoint};
 use crate::receiver::{Fluctuation, Random, Receiver};
 use crate::settings::Settings;
 use crate::speed::SpeedInput;
+use crate::tracker::{self, Plot, Refusal, Track, Tracker};
 use crate::trails::Trails;
 use crate::view::{Motion, View};
 
@@ -45,6 +47,11 @@ const MAIN_LOBE: f32 = 1.5;
 const SIDE_LOBE_GAIN: f32 = 6.3e-6;
 /// Echoes weaker than this part of the noise are not worth adding.
 const NEGLIGIBLE: f32 = 0.02;
+/// An echo this many times stronger than the noise and clutter around it is
+/// noticed by the tracker.
+const DETECTION: f64 = 4.0;
+/// Shortest range scale on which targets can be acquired, in nautical miles.
+const ACQUIRE_FROM: f64 = 0.25;
 
 /// A radar set: its settings, its antenna and its latest picture.
 #[derive(Debug, Clone)]
@@ -53,6 +60,7 @@ pub struct Scanner {
     pub speed: SpeedInput,
     pub view: View,
     pub trails: Trails,
+    pub tracker: Tracker,
     /// Settings used for the picture in memory.
     applied: Settings,
     /// Brightness by spoke then range; spoke zero looks north.
@@ -79,6 +87,7 @@ impl Default for Scanner {
             speed: SpeedInput::default(),
             view: View::default(),
             trails: Trails::default(),
+            tracker: Tracker::default(),
             applied: Settings::default(),
             video: vec![0; SPOKES * RANGE_BINS],
             dirty: vec![true; SPOKES],
@@ -113,18 +122,21 @@ impl Scanner {
             self.trails.reset();
         }
 
+        if elapsed < 0.0 || !self.settings.transmitting {
+            self.tracker.cancel_all();
+        }
+
         if retuned || (changed && elapsed == 0.0) || elapsed < 0.0 {
             self.repaint(world);
         } else if self.settings.transmitting && elapsed > 0.0 {
-            let turned = elapsed * ROTATION / 60.0 * SPOKES as f64;
-            if turned >= SPOKES as f64 {
-                self.angle += turned;
-                self.repaint(world);
-            } else {
-                let first = self.angle as u64;
-                self.angle += turned;
-                self.paint(world, first..self.angle as u64);
-            }
+            let first = self.angle as u64;
+            self.angle += elapsed * ROTATION / 60.0 * SPOKES as f64;
+            let last = self.angle as u64;
+            let spokes = first.max(last.saturating_sub(SPOKES as u64))..last;
+            let antenna = self.antenna(world);
+            let points = echo::echo_points(&antenna, &echo::reflectors(world));
+            self.paint(world, spokes.clone(), &points);
+            self.track(world, spokes, &points);
         }
     }
 
@@ -145,12 +157,75 @@ impl Scanner {
     fn repaint(&mut self, world: &World) {
         if self.settings.transmitting {
             let last = self.angle as u64;
-            self.paint(world, last..last + SPOKES as u64);
+            let antenna = self.antenna(world);
+            let points = echo::echo_points(&antenna, &echo::reflectors(world));
+            self.paint(world, last..last + SPOKES as u64, &points);
         } else {
             self.video.fill(0);
             self.dirty.fill(true);
             self.trails.reset();
         }
+    }
+
+    fn antenna(&self, world: &World) -> Antenna {
+        Antenna {
+            position: world.own.position(),
+            height: world.own.particulars().antenna_height,
+            band: self.settings.band,
+        }
+    }
+
+    /// Starts following the echo closest to a place given from own ship, if
+    /// there is one within `reach`. Returns the number of the target.
+    pub fn acquire(&mut self, place: Vec2, reach: f64) -> Result<usize, Refusal> {
+        if !self.settings.transmitting || self.settings.range_scale() < ACQUIRE_FROM {
+            return Err(Refusal::WrongScale);
+        }
+        self.tracker
+            .acquire(place, reach, self.time, self.travelled)
+    }
+
+    /// What is known of a target being followed.
+    pub fn contact(&self, track: &Track, world: &World) -> Contact {
+        let velocity = track.velocity();
+        Contact {
+            position: track.place(self.time) - self.travelled,
+            velocity,
+            relative: velocity - self.speed.velocity(world),
+        }
+    }
+
+    /// Follows the targets in the sector just painted.
+    fn track(&mut self, world: &World, spokes: Range<u64>, points: &[EchoPoint]) {
+        if spokes.is_empty() || self.tracker.tracks().is_empty() {
+            return;
+        }
+        let plots = self.detect(world, spokes.end / SPOKES as u64, points);
+        self.tracker.update(&tracker::Sweep {
+            spokes,
+            plots: &plots,
+            time: self.time,
+            own: self.travelled,
+            beam: self.settings.band.beam_width(),
+        });
+    }
+
+    /// Echoes that stand out from the noise and the clutter, whatever the
+    /// settings of the display.
+    fn detect(&self, world: &World, scan: u64, points: &[EchoPoint]) -> Vec<Plot> {
+        let beam = self.settings.band.beam_width();
+        let pulse = self.settings.pulse();
+        let bin = tracker::FARTHEST / RANGE_BINS as f64;
+        let clutter = Clutter::new(world, &self.antenna(world), pulse, bin);
+        let sparkle = |index: usize| self.fluctuation.get(sparkle_index(scan, index)).into();
+        let gain = 10f64.powf((pulse.gain() - self.settings.tuning_loss(self.time)) / 10.0);
+        let loss = 10f64.powf(-self.settings.tuning_loss(self.time) / 10.0);
+        let mut plots = tracker::plots(points, beam, sparkle);
+        plots.retain(|plot| {
+            let (around, passed) = clutter.at(plot.position, &self.spikes, scramble(scan));
+            plot.signal * gain * passed > DETECTION * (1.0 + around * loss)
+        });
+        plots
     }
 
     /// Movement of own ship since the start, from the speed selected by the
@@ -185,23 +260,19 @@ impl Scanner {
     }
 
     /// Paints consecutive spokes, numbered from the start of the exercise.
-    fn paint(&mut self, world: &World, spokes: Range<u64>) {
+    fn paint(&mut self, world: &World, spokes: Range<u64>, points: &[EchoPoint]) {
         if spokes.is_empty() {
             return;
         }
-        let antenna = Antenna {
-            position: world.own.position(),
-            height: world.own.particulars().antenna_height,
-            band: self.settings.band,
-        };
+        let antenna = self.antenna(world);
         let spoke_angle = TAU / SPOKES as f64;
-        let points = echo::echo_points(&antenna, &echo::reflectors(world));
 
         // Keep only the echoes this sector can receive, side lobes included.
         let half_sector = (spokes.end - spokes.start) as f64 * spoke_angle / 2.0;
         let middle = (spokes.start as f64) * spoke_angle + half_sector;
         let sector: Vec<(usize, EchoPoint)> = points
-            .into_iter()
+            .iter()
+            .copied()
             .enumerate()
             .filter(|(_, p)| {
                 let off = wrap_pi(f64::from(p.bearing) - middle).abs();
@@ -317,10 +388,7 @@ impl Scanner {
                 continue;
             }
             // Echoes sparkle from one turn of the antenna to the next.
-            let sparkle = self.fluctuation.get(
-                scan.wrapping_mul(0x9E37_79B1)
-                    .wrapping_add(index as u64 * 7919),
-            );
+            let sparkle = self.fluctuation.get(sparkle_index(scan, index));
             let last = (first + length).min(power.len());
             for p in &mut power[first..last] {
                 *p += peak * sparkle;
@@ -346,6 +414,12 @@ fn threads(spokes: &Range<u64>) -> u64 {
     std::thread::available_parallelism().map_or(1, |n| MOST_THREADS.min(n.get() as u64))
 }
 
+/// Where to find the fluctuation of an echo point during one turn.
+fn sparkle_index(scan: u64, point: usize) -> u64 {
+    scan.wrapping_mul(0x9E37_79B1)
+        .wrapping_add(point as u64 * 7919)
+}
+
 /// True bearing of a spoke numbered from the start of the exercise.
 fn spoke_bearing(number: u64) -> f64 {
     (number % SPOKES as u64) as f64 / SPOKES as f64 * TAU
@@ -367,7 +441,7 @@ fn beam_pattern(off: f32, width: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::settings::{AntiClutter, Band, Pulse};
-    use sim::geo::{LatLon, LocalFrame, NM};
+    use sim::geo::{KNOT, LatLon, LocalFrame, NM};
     use sim::{EngineOrder, OwnShip, Plan, ShipModel, Target, VesselKind};
 
     fn world(targets: Vec<Target>) -> World {
@@ -601,5 +675,118 @@ mod tests {
         let plain = painted_width(&painted(&w, |_| {}), 4.0);
         let enhanced = painted_width(&painted(&w, Settings::toggle_enhanced), 4.0);
         assert!(enhanced > 1.3 * plain, "{enhanced} against {plain}");
+    }
+
+    /// Runs the exercise with the radar on.
+    fn run(scanner: &mut Scanner, w: &mut World, seconds: f64) {
+        for _ in 0..(seconds / 0.1) as usize {
+            w.advance(0.1);
+            scanner.update(w);
+        }
+    }
+
+    fn moving(kind: VesselKind, at: (f64, f64), course: f64, knots: f64) -> Target {
+        let position = Vec2::new(at.0 * NM, at.1 * NM);
+        let plan = Plan::Heading(course.to_radians());
+        Target::new("T", kind, position, plan, knots * KNOT)
+    }
+
+    fn under_way(targets: Vec<Target>) -> World {
+        let mut w = world(targets);
+        w.own = OwnShip::new(ShipModel::Bulk, Vec2::ZERO, 0.0, EngineOrder::HalfAhead);
+        w
+    }
+
+    fn contact(scanner: &Scanner, w: &World, number: usize) -> Contact {
+        let track = scanner.tracker.get(number).expect("still followed");
+        scanner.contact(track, w)
+    }
+
+    #[test]
+    fn tracking_settles_then_meets_the_accuracy_of_an_arpa() {
+        let ship = moving(VesselKind::Bulk, (5.0, 5.5), 270.0, 12.0);
+        let mut w = under_way(vec![ship]);
+        let mut scanner = transmitting();
+        scanner.update(&w);
+        // The operator does not click exactly on the echo.
+        let place = Vec2::new(5.05 * NM, 5.45 * NM);
+        assert_eq!(scanner.acquire(place, 300.0), Ok(1));
+        run(&mut scanner, &mut w, 30.0);
+        assert!(!scanner.tracker.tracks()[0].is_settled());
+        run(&mut scanner, &mut w, 15.0);
+        assert!(scanner.tracker.tracks()[0].is_settled());
+
+        // Orders of magnitude asked by MSC.192(79) after three minutes.
+        run(&mut scanner, &mut w, 135.0);
+        let seen = contact(&scanner, &w, 1);
+        let truth = w.approach(&w.targets[0]);
+        let error = seen.velocity - w.targets[0].velocity();
+        assert!(error.length() < 1.0 * KNOT, "{} kn", error.length() / KNOT);
+        let cpa = (seen.approach().cpa - truth.cpa) / NM;
+        assert!(cpa.abs() < 0.3, "{cpa} NM");
+        let tcpa = seen.approach().tcpa - truth.tcpa;
+        assert!(tcpa.abs() < 45.0, "{tcpa} s");
+    }
+
+    #[test]
+    fn a_change_of_course_is_noticed() {
+        let mut w = world(vec![moving(VesselKind::Ferry, (3.0, 3.0), 270.0, 18.0)]);
+        let mut scanner = transmitting();
+        scanner.update(&w);
+        let place = w.targets[0].position();
+        scanner.acquire(place, 300.0).expect("it can be acquired");
+        run(&mut scanner, &mut w, 180.0);
+        w.targets[0].plan = Plan::Heading(0.0);
+        run(&mut scanner, &mut w, 150.0);
+        let course = contact(&scanner, &w, 1).velocity.bearing();
+        assert!(wrap_pi(course).abs().to_degrees() < 12.0, "{course}");
+    }
+
+    #[test]
+    fn a_target_without_echo_is_lost_then_forgotten() {
+        let mut w = world(vec![target(VesselKind::Tanker, 0.0, 4.0)]);
+        let mut scanner = transmitting();
+        scanner.update(&w);
+        scanner
+            .acquire(Vec2::new(0.0, 4.0 * NM), 300.0)
+            .expect("it can be acquired");
+        run(&mut scanner, &mut w, 60.0);
+        w.targets.clear();
+        run(&mut scanner, &mut w, 10.0);
+        assert!(!scanner.tracker.tracks()[0].is_lost());
+        run(&mut scanner, &mut w, 10.0);
+        assert!(scanner.tracker.tracks()[0].is_lost());
+        run(&mut scanner, &mut w, 140.0);
+        assert!(scanner.tracker.tracks().is_empty());
+    }
+
+    #[test]
+    fn a_wrong_speed_changes_the_true_vector_but_not_the_approach() {
+        let mut w = under_way(vec![moving(VesselKind::Tanker, (2.0, 7.0), 200.0, 13.0)]);
+        let mut scanner = transmitting();
+        scanner.speed.source = crate::SpeedSource::Manual;
+        scanner.speed.manual = 0.0;
+        scanner.update(&w);
+        let place = w.targets[0].position();
+        scanner.acquire(place, 300.0).expect("it can be acquired");
+        run(&mut scanner, &mut w, 180.0);
+        let seen = contact(&scanner, &w, 1);
+        let truth = w.approach(&w.targets[0]);
+        assert!((seen.approach().cpa - truth.cpa).abs() < 0.3 * NM);
+        let error = seen.velocity - w.targets[0].velocity();
+        assert!(error.length() > 0.8 * w.own.velocity().length());
+    }
+
+    #[test]
+    fn standby_cancels_all_targets() {
+        let w = world(vec![target(VesselKind::Tanker, 0.0, 4.0)]);
+        let mut scanner = transmitting();
+        scanner.update(&w);
+        assert!(scanner.acquire(Vec2::new(0.0, 4.0 * NM), 300.0).is_ok());
+        scanner.settings.transmitting = false;
+        scanner.update(&w);
+        assert!(scanner.tracker.tracks().is_empty());
+        let refused = scanner.acquire(Vec2::new(0.0, 4.0 * NM), 300.0);
+        assert_eq!(refused, Err(Refusal::WrongScale));
     }
 }
