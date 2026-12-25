@@ -2,10 +2,12 @@
 
 mod canvas;
 mod gpu;
+mod measure;
 mod menu;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod tools;
 mod video;
 
 use eframe::egui::{Align2, CentralPanel, Color32, Frame, Rect, Ui, pos2, vec2};
@@ -19,8 +21,10 @@ use sim::{Vec2, World};
 use crate::format;
 use canvas::{Canvas, Keys, area};
 use gpu::{Colours, Placement, Uploads};
+use measure::{Grab, Pick};
 use menu::{Change, Entry, Hold, Item, Menu, Value};
 use theme::{Brilliance, Level, Part};
+use tools::{IndexLine, Tools};
 use video::Chart;
 
 pub use canvas::install_font;
@@ -32,8 +36,10 @@ enum Page {
     #[default]
     None,
     Brilliance,
+    IndexLines,
     Navigation,
     System,
+    Tools,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +92,13 @@ pub struct RadarScreen {
     cursor_data: CursorData,
     /// Heading line and all other drawings hidden while HL is held down.
     synthetics_hidden: bool,
+    tools: Tools,
+    /// Action waiting for a click in the video circle.
+    picking: Option<Pick>,
+    /// Index line held by the mouse.
+    grab: Option<Grab>,
+    /// Message for the operator, and when to remove it.
+    prompt: Option<(&'static str, f64)>,
 }
 
 impl Default for RadarScreen {
@@ -99,6 +112,10 @@ impl Default for RadarScreen {
             user_data: UserData::WindAndDepth,
             cursor_data: CursorData::Both,
             synthetics_hidden: false,
+            tools: Tools::default(),
+            picking: None,
+            grab: None,
+            prompt: None,
         }
     }
 }
@@ -124,6 +141,15 @@ impl RadarScreen {
         }
 
         let transmitting = radar.settings.transmitting;
+        let heading = world.own.heading();
+        let stabilised = radar.view.is_stabilised();
+        self.tools
+            .follow(radar.travelled(), heading, stabilised, transmitting);
+        if !stabilised && self.picking != Some(Pick::MarkerOrigin) {
+            // Marks need a compass.
+            self.picking = None;
+        }
+        let turn = measure::reference(radar, heading);
         let chart = Chart {
             top: radar.view.top(world.own.heading()),
             range: radar.settings.range_metres(),
@@ -141,7 +167,13 @@ impl RadarScreen {
         if transmitting {
             self.off_centre(c, &chart, world, radar);
         }
-        let exit = self.menu_page(c);
+        self.marker_fields(c, radar);
+        self.use_tools(c, &chart, turn);
+        if !self.synthetics_hidden {
+            self.draw_tools(c, &chart, turn, radar);
+        }
+        let exit = self.menu_page(c, radar);
+        self.draw_prompt(c);
 
         let cursor = c
             .pointer()
@@ -152,7 +184,7 @@ impl RadarScreen {
                 video::cursor(c, at);
                 self.cursor_box(c, &chart, at, world);
             }
-            None => self.soft_keys(c),
+            None => self.soft_keys(c, radar.settings.range_scale()),
         }
 
         match held {
@@ -208,6 +240,8 @@ impl RadarScreen {
                 let step = match value {
                     Value::ManualSpeed => 0.1,
                     Value::Tuning => 0.002,
+                    Value::Ebl(_) | Value::IndexBearing => 0.2,
+                    Value::Vrm(_) | Value::IndexRange => radar.settings.range_scale() / 400.0,
                     _ => return,
                 };
                 let number = self.number(value, radar) + f64::from(shift) * step;
@@ -223,8 +257,16 @@ impl RadarScreen {
             Value::Set => radar.speed.set.unwrap_or(0.0).to_degrees(),
             Value::Drift => radar.speed.drift.unwrap_or(0.0) / KNOT,
             Value::Tuning => radar.settings.tuning,
+            Value::Ebl(i) => self.tools.markers[i].bearing.to_degrees(),
+            Value::Vrm(i) => self.tools.markers[i].range / NM,
+            Value::IndexRange => self.edited().map_or(0.0, |l| l.offset.abs() / NM),
+            Value::IndexBearing => self.edited().map_or(0.0, |l| l.bearing.to_degrees()),
             Value::Gain | Value::Rain | Value::Sea | Value::Brilliance(_) => 0.0,
         }
+    }
+
+    fn edited(&self) -> Option<IndexLine> {
+        self.tools.lines[self.tools.editing?]
     }
 
     fn set_number(&mut self, value: Value, number: f64, radar: &mut Scanner) {
@@ -233,6 +275,18 @@ impl RadarScreen {
             Value::Set => radar.speed.set = Some(wrap_tau(number.to_radians())),
             Value::Drift => radar.speed.drift = Some(number.clamp(0.0, 20.0) * KNOT),
             Value::Tuning => radar.settings.tuning = number.clamp(0.0, 1.0),
+            Value::Ebl(i) => self.tools.markers[i].bearing = wrap_tau(number.to_radians()),
+            Value::Vrm(i) => self.tools.markers[i].range = number.clamp(0.0, 99.0) * NM,
+            Value::IndexRange => {
+                if let Some(line) = self.tools.edited_line() {
+                    line.set_range(number.clamp(0.0, 99.0) * NM);
+                }
+            }
+            Value::IndexBearing => {
+                if let Some(line) = self.tools.edited_line() {
+                    line.bearing = wrap_tau(number.to_radians());
+                }
+            }
             Value::Gain | Value::Rain | Value::Sea | Value::Brilliance(_) => {}
         }
     }
@@ -287,6 +341,7 @@ impl RadarScreen {
                 TRAIL_MENU.map(length).into()
             }
             Menu::Centre => vec![Item::new("MAX VIEW", false)],
+            Menu::Marker => self.marker_items(radar),
         }
     }
 
@@ -316,13 +371,16 @@ impl RadarScreen {
                 None => radar.trails.reset(),
             },
             Menu::Centre => radar.view.look_ahead(heading, heading),
+            Menu::Marker => self.choose_placing(index, radar),
         }
     }
 
     /// Own ship dragged across the circle, and the key that brings it back.
     fn off_centre(&mut self, c: &mut Canvas, chart: &Chart, world: &World, radar: &mut Scanner) {
         let own = chart.place(Vec2::ZERO);
-        if let Some(at) = c.drag("OWN SHIP", own, 14.0) {
+        // Editing index lines needs the mouse for itself.
+        let movable = self.tools.editing.is_none() && self.picking.is_none();
+        if movable && let Some(at) = c.drag("OWN SHIP", own, 14.0) {
             let place = (at - video::CENTRE) / video::RADIUS;
             radar
                 .view
@@ -776,7 +834,7 @@ impl RadarScreen {
     }
 
     /// The nine soft keys, or those of the open menu.
-    fn soft_keys(&mut self, c: &mut Canvas) {
+    fn soft_keys(&mut self, c: &mut Canvas, range_scale: f64) {
         let place = |column: usize, row: usize| {
             let (x, y) = (1145.0 + 116.5 * column as f32, 879.0 + 52.3 * row as f32);
             area(x, y, x + 109.0, y + 43.0)
@@ -801,11 +859,14 @@ impl RadarScreen {
             }
             return;
         }
+        if self.page == Page::IndexLines {
+            self.index_keys(c, place);
+            return;
+        }
+        self.tool_keys(c, place(1, 0), place(2, 0), range_scale);
         // Keys without a function yet are never highlighted.
         for (column, row, name) in [
             (0, 0, "AZ"),
-            (1, 0, "PI"),
-            (2, 0, "TOOLS"),
             (0, 1, "ARPA"),
             (0, 2, "TRIAL"),
             (1, 2, "MAPS"),
@@ -830,7 +891,7 @@ impl RadarScreen {
     }
 
     /// Fixed menu above the soft keys. Returns true to leave the radar.
-    fn menu_page(&mut self, c: &mut Canvas) -> bool {
+    fn menu_page(&mut self, c: &mut Canvas, radar: &Scanner) -> bool {
         let line = |row: usize| {
             let top = 433.0 + 27.0 * row as f32;
             area(1210.0, top, 1473.0, top + 26.0)
@@ -840,6 +901,8 @@ impl RadarScreen {
             Page::Brilliance => ("BRILLIANCE", "EXIT BRILLIANCE"),
             Page::Navigation => ("NAVIGATION", "EXIT NAVIGATION"),
             Page::System => ("SYSTEM", "EXIT SYSTEM"),
+            Page::IndexLines => ("EDIT INDEX LINES", "EXIT EDIT LINES"),
+            Page::Tools => ("TOOLS", "EXIT TOOLS"),
         };
         c.frame(MENU, c.palette.text);
         c.text(
@@ -884,6 +947,8 @@ impl RadarScreen {
                     self.hold.open(Menu::CursorData, c);
                 }
             }
+            Page::IndexLines => self.index_menu(c, line, radar),
+            Page::Tools => self.tools_menu(c, line, radar),
             Page::System => exit = c.line("EXIT", line(0), "", Keys::Left).left,
         }
         let bottom = area(
@@ -894,6 +959,8 @@ impl RadarScreen {
         );
         if c.key(close, bottom, close, 23.0, Keys::Left).left || exit {
             self.page = Page::None;
+            self.tools.editing = None;
+            self.picking = None;
         }
         exit
     }
@@ -988,6 +1055,8 @@ fn value_title(value: Value) -> &'static str {
         Value::ManualSpeed => "SPEED",
         Value::Set => "SET",
         Value::Drift => "DRIFT",
+        Value::Ebl(_) | Value::IndexBearing => "BEARING",
+        Value::Vrm(_) | Value::IndexRange => "RANGE",
         Value::Gain | Value::Rain | Value::Sea | Value::Tuning | Value::Brilliance(_) => "",
     }
 }

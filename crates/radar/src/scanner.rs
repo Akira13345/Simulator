@@ -32,7 +32,7 @@ const SPOT_SIZE: f64 = 1.0 / 90.0;
 /// Picture elements covered by one grain of noise.
 const GRAIN: usize = 2;
 /// Leaves some cores of a small laptop to the rest of the application.
-const MOST_THREADS: usize = 4;
+const MOST_THREADS: u64 = 4;
 /// Neighbouring spokes that see the same waves.
 const DWELL: u64 = 3;
 /// Echoes grow by this many beam widths on each side with enhanced video.
@@ -60,6 +60,8 @@ pub struct Scanner {
     dirty: Vec<bool>,
     /// Spokes painted since the start; the fraction is the angle in progress.
     angle: f64,
+    /// Own ship's position according to the speed input.
+    travelled: Vec2,
     /// Exercise time of the picture.
     time: f64,
     fluctuation: Fluctuation,
@@ -81,6 +83,7 @@ impl Default for Scanner {
             video: vec![0; SPOKES * RANGE_BINS],
             dirty: vec![true; SPOKES],
             angle: 0.0,
+            travelled: Vec2::ZERO,
             // Forces a complete picture on the first update.
             time: f64::INFINITY,
             fluctuation,
@@ -132,6 +135,7 @@ impl Scanner {
         } else {
             Vec2::ZERO
         };
+        self.travelled += moved;
         let range = self.settings.range_metres();
         self.view.advance(moved, range, world.own.heading());
         let fixed = self.view.motion() != Motion::RelativeTrails;
@@ -147,6 +151,12 @@ impl Scanner {
             self.dirty.fill(true);
             self.trails.reset();
         }
+    }
+
+    /// Movement of own ship since the start, from the speed selected by the
+    /// operator. What is fixed to the sea or the ground stays behind it.
+    pub fn travelled(&self) -> Vec2 {
+        self.travelled
     }
 
     /// Length of a picture element in metres.
@@ -212,24 +222,19 @@ impl Scanner {
         };
 
         let mut video = vec![0; (spokes.end - spokes.start) as usize * RANGE_BINS];
-        let share = video
-            .len()
-            .div_ceil(threads(&spokes))
-            .next_multiple_of(RANGE_BINS);
-        let this = &*self;
-        std::thread::scope(|scope| {
-            let mut first = spokes.start;
-            for rows in video.chunks_mut(share) {
-                let (sweep, start) = (&sweep, first);
-                first += (rows.len() / RANGE_BINS) as u64;
-                if rows.len() == share && first == spokes.end && start == spokes.start {
-                    // A small sector is not worth another thread.
-                    this.receive(sweep, start, rows);
-                } else {
-                    scope.spawn(move || this.receive(sweep, start, rows));
+        let threads = threads(&spokes);
+        if threads == 1 {
+            self.receive(&sweep, spokes.start, &mut video);
+        } else {
+            let share = (spokes.end - spokes.start).div_ceil(threads) as usize;
+            let parts = video.chunks_mut(share * RANGE_BINS);
+            let (this, sweep) = (&*self, &sweep);
+            std::thread::scope(|scope| {
+                for (first, rows) in spokes.clone().step_by(share).zip(parts) {
+                    scope.spawn(move || this.receive(sweep, first, rows));
                 }
-            }
-        });
+            });
+        }
 
         for (number, row) in spokes.zip(video.chunks(RANGE_BINS)) {
             let spoke = (number % SPOKES as u64) as usize;
@@ -334,11 +339,11 @@ struct Sweep {
 }
 
 /// Threads used to paint some spokes: only a complete picture needs several.
-fn threads(spokes: &Range<u64>) -> usize {
+fn threads(spokes: &Range<u64>) -> u64 {
     if spokes.end - spokes.start < SPOKES as u64 / 4 {
         return 1;
     }
-    std::thread::available_parallelism().map_or(1, |n| n.get().min(MOST_THREADS))
+    std::thread::available_parallelism().map_or(1, |n| MOST_THREADS.min(n.get() as u64))
 }
 
 /// True bearing of a spoke numbered from the start of the exercise.
