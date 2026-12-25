@@ -2,6 +2,8 @@ use eframe::egui::{Key, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use sim::geo::{KNOT, NM};
+use sim::target::Plan;
+use sim::{ShipModel, Target, Vec2, VesselKind};
 
 use crate::simulator::{Screen, Simulator};
 use crate::testing::{harness, screenshot};
@@ -17,6 +19,90 @@ fn outside(change: impl FnOnce(&mut Simulator)) -> Test {
     let mut h = harness(simulator);
     h.run();
     h
+}
+
+/// Vessel without a name at some distance ahead of own ship.
+fn vessel(kind: VesselKind, ahead: f64, aside: f64, heading: f64) -> Target {
+    let place = Vec2::new(aside, ahead);
+    Target::new(
+        format!("{kind:?}"),
+        kind,
+        place,
+        Plan::Heading(heading.to_radians()),
+        6.0,
+    )
+}
+
+#[test]
+fn each_type_has_its_silhouette() {
+    let kinds = [
+        (VesselKind::Container, 900.0, -620.0),
+        (VesselKind::Tanker, 1000.0, -200.0),
+        (VesselKind::Bulk, 900.0, 190.0),
+        (VesselKind::Ferry, 900.0, 520.0),
+        (VesselKind::Fishing, 420.0, -30.0),
+        (VesselKind::Tug, 420.0, 60.0),
+        (VesselKind::Sailing, 380.0, 130.0),
+    ];
+    let mut h = outside(|s| {
+        s.restart(ShipModel::Ferry);
+        s.world.targets = kinds
+            .map(|(kind, ahead, aside)| vessel(kind, ahead, aside, 80.0))
+            .into();
+    });
+    screenshot(&mut h, "outside_fleet");
+    for (name, yaw) in [("left", -30f64), ("right", 22.0)] {
+        let camera = &mut h.state_mut().outside.camera;
+        camera.face(yaw.to_radians());
+        camera.take_binoculars(true);
+        camera.change_zoom(0.3);
+        h.run();
+        screenshot(&mut h, &format!("outside_fleet_{name}"));
+    }
+}
+
+#[test]
+fn own_ship_is_seen_from_her_bridge() {
+    for (model, name) in [
+        (ShipModel::Container, "container"),
+        (ShipModel::Bulk, "bulk"),
+        (ShipModel::Ferry, "ferry"),
+    ] {
+        let mut h = outside(|s| s.restart(model));
+        screenshot(&mut h, &format!("outside_own_{name}"));
+        if model == ShipModel::Container {
+            h.get_by_label("Aileron tribord").click();
+        }
+        h.get_by_label("Arrière").click();
+        h.run();
+        screenshot(&mut h, &format!("outside_own_{name}_aft"));
+    }
+}
+
+/// Part of the picture that changes when a ship is added.
+fn change_made_by(target: Target) -> f64 {
+    let picture = |targets: Vec<Target>| {
+        let mut h = outside(|s| {
+            s.world.targets = targets;
+            s.world.environment.visibility = 60.0 * NM;
+            s.outside.camera.take_binoculars(true);
+        });
+        h.render().expect("the view can be drawn")
+    };
+    let (with, without) = (picture(vec![target]), picture(Vec::new()));
+    let changed = with
+        .pixels()
+        .zip(without.pixels())
+        .filter(|(a, b)| a.0 != b.0);
+    changed.count() as f64 / f64::from(with.width() * with.height())
+}
+
+#[test]
+fn ships_disappear_behind_the_horizon() {
+    let near = change_made_by(vessel(VesselKind::Tanker, 5.0 * NM, 0.0, 90.0));
+    let far = change_made_by(vessel(VesselKind::Tanker, 40.0 * NM, 0.0, 90.0));
+    assert!(near > 0.0005, "{near}");
+    assert_eq!(far, 0.0);
 }
 
 /// Time to draw one picture, printed by
