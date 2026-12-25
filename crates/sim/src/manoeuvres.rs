@@ -1,14 +1,17 @@
 //! Manoeuvres of the wheelhouse poster, played with the model of the ship.
 
 use crate::environment::Environment;
-use crate::geo::Vec2;
+use crate::geo::{KNOT, Vec2};
 use crate::ship::{EngineOrder, OwnShip, ShipModel, SteeringMode};
 
 const STEP: f64 = 0.1;
 /// Steps between two points of a track.
 const STEPS_PER_POINT: u32 = 50;
 /// Longest manoeuvre, in seconds.
-const LONGEST: f64 = 2400.0;
+const LONGEST: f64 = 5400.0;
+/// A ship left to herself keeps a little way for very long: her stop is
+/// followed down to this speed only.
+pub const DEAD_SLOW: f64 = 4.0 * KNOT;
 
 /// State of the ship at one moment of a manoeuvre. She starts at the origin,
 /// heading north.
@@ -67,11 +70,10 @@ pub fn turning_circle(model: ShipModel, engine: EngineOrder, rudder: f64) -> Vec
 /// Loss of speed after a change of the telegraph, until the ship has almost
 /// stopped. The rudder may be put over at the same time.
 pub fn stopping(model: ShipModel, orders: [EngineOrder; 2], rudder: f64) -> Vec<Point> {
-    // A ship left to herself keeps a little way for very long.
     let slowest = if orders[1] < EngineOrder::Stop {
         0.0
     } else {
-        1.0
+        DEAD_SLOW
     };
     play(model, orders, rudder, |p| p.speed <= slowest)
 }
@@ -106,6 +108,9 @@ mod tests {
                 let track = stopping(model, [EngineOrder::HalfAhead, to], 0.0);
                 track.last().expect("the track has points").position.y
             };
+            let last = stopping(model, [EngineOrder::FullAhead, EngineOrder::Stop], 0.0);
+            let time = last.last().expect("the track has points").time;
+            assert!(time < LONGEST, "{model:?} is still running after {time} s");
             assert!(run(EngineOrder::FullAstern) < 0.7 * run(EngineOrder::Stop));
         }
     }

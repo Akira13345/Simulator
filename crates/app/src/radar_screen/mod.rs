@@ -32,7 +32,7 @@ use theme::{Brilliance, Level, Part};
 use tools::{IndexLine, Tools};
 use video::Chart;
 
-pub use canvas::install_font;
+pub use canvas::{FONT, install_font};
 pub use gpu::install;
 
 /// Fixed menu shown above the soft keys.

@@ -55,11 +55,14 @@ Une seule application, une touche par écran, et un mode écran partagé.
 - Alarmes CPA/TCPA, bow crossing, zone de garde, cible perdue
 - Manœuvre d'essai (TRIAL), positions passées, cibles AIS
 
-## 4. Conduite (Élève p. 25-36)
+## 4. Conduite (Élève p. 25-48, 62, 68-71 et 76)
 
 - Télégraphe machine, barre, propulseur d'étrave pour le ferry
-- Pilote automatique en maintien de cap
-- HDG, COG, SOG, taux de giration, angle de barre, tours, vent, profondeur
+- Barre (FollowUp), tiller (NonFollowUp) et pilote automatique, en cap ou en route fond
+- HDG, MAG, COG, SOG, SET, DRIFT, ROT, RAD, angle de barre, tours, vent
+- Panneaux Info Card, Man. Info, Instrum (pilote automatique, loch), Signals, Alarms
+- Écran partagé en trois : vue extérieure, radar, conduite
+- Plus tard : profondeur avec le Pas-de-Calais, pannes avec l'écran instructeur
 - Physique : inertie, giration, perte de vitesse en virage, distance d'arrêt, vent, courant
 
 ## 5. Vue extérieure (Élève p. 30-32)

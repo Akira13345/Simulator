@@ -18,7 +18,7 @@ pub const SIZE: Vec2 = vec2(1497.0, 1116.0);
 
 /// Bold sans-serif lettering of macOS, close to the original.
 const FONT_FILE: &str = "/System/Library/Fonts/Supplemental/Arial Bold.ttf";
-const FONT: &str = "radar";
+pub const FONT: &str = "radar";
 
 /// Loads the lettering Falls back to the standard font of the application.
 pub fn install_font(ctx: &Context) {

@@ -10,6 +10,8 @@ mod plan_view;
 mod radar_screen;
 mod session_bar;
 mod simulator;
+mod sound;
+mod split;
 #[cfg(test)]
 mod testing;
 
@@ -44,7 +46,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Simulator")
-            .with_inner_size([1280.0, 800.0])
+            .with_inner_size([1440.0, 860.0])
+            .with_maximized(true)
             .with_min_inner_size([960.0, 640.0]),
         ..Default::default()
     };

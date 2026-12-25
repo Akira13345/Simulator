@@ -165,7 +165,7 @@ impl Coefficients {
 }
 
 /// Engine telegraph positions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum EngineOrder {
     FullAstern,
     HalfAstern,
