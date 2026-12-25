@@ -50,6 +50,8 @@ pub struct OutsideView {
     pub camera: Camera,
     /// Whether the weather can be changed.
     conditions: bool,
+    /// Mean time between two pictures, in seconds.
+    pace: f32,
 }
 
 fn with(colour: Rgb, last: f32) -> [f32; 4] {
@@ -114,6 +116,7 @@ impl OutsideView {
             let taken = !self.camera.binoculars();
             self.camera.take_binoculars(taken);
         }
+        self.pace += (ui.input(|i| i.stable_dt) - self.pace) * 0.05;
         Panel::top("look").show(ui, |ui| self.bar(world, ui));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -124,7 +127,11 @@ impl OutsideView {
                 .anchor(Align2::RIGHT_TOP, vec2(-12.0, 72.0))
                 .resizable(false)
                 .collapsible(false)
-                .show(ui.ctx(), |ui| conditions(world, ui));
+                .show(ui.ctx(), |ui| {
+                    conditions(world, ui);
+                    ui.separator();
+                    ui.weak(format!("{:.0} images par seconde", 1.0 / self.pace));
+                });
         }
     }
 

@@ -1,7 +1,8 @@
 //! Drawing of the outside view by the graphics card.
 //!
-//! The scene is first drawn in a picture of its own, with several samples per
-//! pixel and a depth buffer, then copied to the window.
+//! The sea and the sky, slow to work out but without sharp edges, are drawn in
+//! a small picture. It is enlarged behind the ships, drawn with several samples
+//! per pixel and a depth buffer. The result is then copied to the window.
 
 use std::ops::Range;
 
@@ -17,7 +18,9 @@ const SAMPLES: u32 = 4;
 const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Pictures wider than this are drawn smaller, then enlarged.
-const WIDEST: u32 = 2560;
+const WIDEST: u32 = 2048;
+/// Size of the picture of the sea and the sky, compared with the whole one.
+const BACKDROP: f32 = 0.7;
 /// Six corners for each of the pieces counted in `ships.wgsl`.
 const WAKE_CORNERS: u32 = 6 * 32;
 
@@ -110,12 +113,16 @@ struct Canvas {
     depth: wgpu::TextureView,
     picture: wgpu::TextureView,
     copy: wgpu::BindGroup,
+    backdrop: wgpu::TextureView,
+    backdrop_copy: wgpu::BindGroup,
 }
 
 struct Renderer {
     scene: wgpu::Buffer,
     background: wgpu::RenderPipeline,
     background_bindings: wgpu::BindGroup,
+    /// Puts the sea and the sky behind the ships.
+    enlarge: wgpu::RenderPipeline,
     ships: wgpu::RenderPipeline,
     wakes: wgpu::RenderPipeline,
     ship_bindings: wgpu::BindGroup,
@@ -172,9 +179,10 @@ pub fn install(state: &RenderState) {
         stencil: Default::default(),
         bias: Default::default(),
     };
-    let background = full_screen(
-        "outside background",
-        "background_fragment",
+    let background = full_screen("outside background", "background_fragment", COLOUR, 1, None);
+    let enlarge = full_screen(
+        "outside enlarge",
+        "copy_fragment",
         COLOUR,
         SAMPLES,
         Some(behind_everything),
@@ -312,6 +320,7 @@ pub fn install(state: &RenderState) {
         scene,
         background,
         background_bindings,
+        enlarge,
         ships,
         wakes,
         ship_bindings,
@@ -351,13 +360,13 @@ fn write_list<T: bytemuck::Pod>(
 
 impl Renderer {
     fn canvas(&self, device: &wgpu::Device, size: [u32; 2]) -> Canvas {
-        let texture = |label, format, samples, usage| {
+        let texture = |label, [width, height]: [u32; 2], format, samples, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
                     size: wgpu::Extent3d {
-                        width: size[0],
-                        height: size[1],
+                        width,
+                        height,
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: 1,
@@ -369,29 +378,35 @@ impl Renderer {
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
+        let copy = |pipeline: &wgpu::RenderPipeline, picture: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("outside copy"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(picture),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            })
+        };
         let none = wgpu::TextureUsages::empty();
         let read = wgpu::TextureUsages::TEXTURE_BINDING;
-        let picture = texture("outside picture", COLOUR, 1, read);
-        let copy = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("outside copy"),
-            layout: &self.copy.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&picture),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let small = size.map(|side| (side as f32 * BACKDROP).ceil() as u32);
+        let picture = texture("outside picture", size, COLOUR, 1, read);
+        let backdrop = texture("outside backdrop", small, COLOUR, 1, read);
         Canvas {
             size,
-            samples: texture("outside samples", COLOUR, SAMPLES, none),
-            depth: texture("outside depth", DEPTH, SAMPLES, none),
+            samples: texture("outside samples", size, COLOUR, SAMPLES, none),
+            depth: texture("outside depth", size, DEPTH, SAMPLES, none),
+            copy: copy(&self.copy, &picture),
             picture,
-            copy,
+            backdrop_copy: copy(&self.enlarge, &backdrop),
+            backdrop,
         }
     }
 }
@@ -441,6 +456,24 @@ impl CallbackTrait for View {
         queue.write_buffer(&renderer.scene, 0, bytemuck::bytes_of(&self.scene));
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("outside backdrop"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &canvas.backdrop,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&renderer.background);
+        pass.set_bind_group(0, &renderer.background_bindings, &[]);
+        pass.draw(0..3, 0..1);
+        drop(pass);
+
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("outside"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &canvas.samples,
@@ -462,8 +495,8 @@ impl CallbackTrait for View {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(&renderer.background);
-        pass.set_bind_group(0, &renderer.background_bindings, &[]);
+        pass.set_pipeline(&renderer.enlarge);
+        pass.set_bind_group(0, &canvas.backdrop_copy, &[]);
         pass.draw(0..3, 0..1);
         pass.set_bind_group(0, &renderer.ship_bindings, &[]);
         pass.set_pipeline(&renderer.ships);

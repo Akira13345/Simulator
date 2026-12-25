@@ -116,7 +116,7 @@ fn wake_fragment(corner: WakeCorner) -> @location(0) vec4f {
         discard;
     }
     let depth = reach * scene.haze.y / max(-direction.z, 1e-4);
-    let grain = water_noise(corner.at.xy, 8.0) * 0.4 + water_noise(corner.at.xy, 2.0) * 0.6;
+    let grain = water_noise(corner.at.xy, 8.0).x * 0.4 + water_noise(corner.at.xy, 2.0).x * 0.6;
     let patches = mix(0.4, smoothstep(0.35, 0.65, grain), exp(-depth * 0.06));
     let across = abs(corner.along.x);
     // Foam is thickest along the edges, then only a smooth trail is left.

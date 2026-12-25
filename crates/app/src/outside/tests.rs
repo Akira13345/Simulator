@@ -179,21 +179,21 @@ fn frame_cost() {
         "picture of {:?} pixels",
         views[1].render().expect("it is drawn").dimensions()
     );
-    for round in 0..3 {
-        let times = views.each_mut().map(|h| {
+    // The best of several rounds: the graphics card slows down when idle.
+    let mut best = [f64::MAX; 2];
+    for _ in 0..6 {
+        for (h, best) in views.iter_mut().zip(&mut best) {
             let start = std::time::Instant::now();
-            for _ in 0..30 {
+            for _ in 0..40 {
                 // A picture that did not change would not be drawn again.
                 h.step();
                 h.render().expect("the view can be drawn");
             }
-            start.elapsed().as_secs_f64() * 1000.0 / 30.0
-        });
-        println!(
-            "{round}: without the view {:.1} ms, with it {:.1} ms",
-            times[0], times[1]
-        );
+            *best = best.min(start.elapsed().as_secs_f64() * 1000.0 / 40.0);
+        }
     }
+    let [without, with] = best;
+    println!("without the view {without:.1} ms, with it {with:.1} ms");
 }
 
 /// Mean brightness of a band across the view, given from its top.
