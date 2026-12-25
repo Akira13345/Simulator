@@ -5,16 +5,20 @@
 //! and the result is stored in a picture indexed by true bearing and range.
 
 mod clutter;
+mod contact;
 mod echo;
 mod receiver;
 mod scanner;
 pub mod settings;
 mod speed;
+pub mod tracker;
 pub mod trails;
 pub mod view;
 
+pub use contact::{BowCrossing, Contact};
 pub use scanner::{RANGE_BINS, SPOKES, Scanner, VIEW_RATIO};
 pub use settings::{AntiClutter, Band, Pulse, Settings};
 pub use speed::{SpeedInput, SpeedSource};
+pub use tracker::{Refusal, Track, Tracker};
 pub use trails::{TrailLength, Trails};
 pub use view::{Motion, Presentation, View};

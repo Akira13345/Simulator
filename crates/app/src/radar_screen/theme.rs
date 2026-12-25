@@ -138,6 +138,7 @@ impl Brilliance {
             heading_line: part(Part::HeadingLine, 200, 200, 250),
             cursor: part(Part::Cursor, 255, 255, 255),
             tool: part(Part::ToolsRings, 255, 255, 255),
+            target: part(Part::Arpa, 0, 225, 0),
             marker_1: part(Part::EblVrm, 0, 225, 0),
             marker_2: part(Part::EblVrm, 240, 50, 50),
         }
@@ -168,6 +169,7 @@ pub struct Palette {
     pub heading_line: Color32,
     pub cursor: Color32,
     pub tool: Color32,
+    pub target: Color32,
     /// First bearing line and range marker.
     pub marker_1: Color32,
     pub marker_2: Color32,

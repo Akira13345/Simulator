@@ -169,13 +169,14 @@ impl RadarScreen {
         }
     }
 
-    /// Mouse actions of the tools inside the video circle.
-    pub(super) fn use_tools(&mut self, c: &mut Canvas, chart: &Chart, turn: f64) {
+    /// Tools that take the whole picture for themselves. Must come before the
+    /// fields, some of which reach into the square around the circle.
+    pub(super) fn use_picture(&mut self, c: &mut Canvas, chart: &Chart, turn: f64) {
         let locate = |at: Pos2| turned(chart.locate(at), -turn);
-        let circle = Rect::from_center_size(video::CENTRE, vec2(2.0, 2.0) * video::RADIUS);
+        let circle = video::circle_area();
 
         if let Some(pick) = self.picking {
-            let clicks = c.react("VIDEO", circle, Keys::Both);
+            let clicks = c.click_area("VIDEO", circle);
             if clicks.right {
                 self.picking = None;
             }
@@ -228,9 +229,15 @@ impl RadarScreen {
                 Grab::Nothing => {}
             }
             self.grab = Some(grab);
+        }
+    }
+
+    /// Handles of the tools inside the video circle.
+    pub(super) fn use_handles(&mut self, c: &mut Canvas, chart: &Chart, turn: f64) {
+        if self.picking.is_some() || self.tools.editing.is_some() {
             return;
         }
-
+        let locate = |at: Pos2| turned(chart.locate(at), -turn);
         if self.tools.cursor.shown {
             let own = chart.place(Vec2::ZERO);
             let out = chart.direction(self.tools.cursor.bearing + turn);

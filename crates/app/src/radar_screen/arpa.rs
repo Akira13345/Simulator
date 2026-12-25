@@ -1,0 +1,284 @@
+//! Targets followed by the radar: acquisition, symbols and data.
+
+use eframe::egui::{Align2, Pos2, Rect, Stroke, pos2, vec2};
+use radar::{Contact, Refusal, Scanner, Track};
+use sim::geo::{KNOT, NM};
+use sim::{Vec2, World};
+
+use super::canvas::{Canvas, Keys, area};
+use super::menu::Value;
+use super::video::{self, Chart};
+use super::{MENU, RadarScreen, one_decimal};
+use crate::format;
+
+/// How close to a target the mouse must be, on the grid.
+const REACH: f32 = 16.0;
+/// Least distance searched for an echo around the cursor, in metres.
+const SHORTEST_REACH: f64 = 250.0;
+/// Longest vectors, in minutes. Data beyond this are not shown either.
+pub const LONGEST_TIME: f64 = 99.0;
+
+/// Choices of the operator about targets.
+#[derive(Debug, Clone)]
+pub struct Arpa {
+    /// Everything about targets is drawn.
+    pub shown: bool,
+    /// Numbers are written beside the targets.
+    pub numbers: bool,
+    pub true_vectors: bool,
+    /// Movement shown by the vectors, in minutes.
+    pub vector_time: f64,
+    /// Number of the target whose data are shown.
+    pub selected: Option<usize>,
+}
+
+impl Default for Arpa {
+    fn default() -> Self {
+        Self {
+            shown: true,
+            numbers: true,
+            true_vectors: false,
+            vector_time: 6.0,
+            selected: None,
+        }
+    }
+}
+
+fn refusal(reason: Refusal) -> &'static str {
+    match reason {
+        Refusal::WrongScale => "INVALID RANGE FOR ACQUISITION",
+        Refusal::TooClose => "TARGET TOO CLOSE",
+        Refusal::TooFar => "TARGET TOO FAR",
+        Refusal::TracksFull => "TRACKS FULL",
+    }
+}
+
+impl RadarScreen {
+    /// Acquires, selects and cancels targets by clicking on the picture.
+    pub(super) fn point_at_targets(
+        &mut self,
+        c: &mut Canvas,
+        chart: &Chart,
+        world: &World,
+        radar: &mut Scanner,
+    ) {
+        if self.picking.is_some() || self.tools.editing.is_some() {
+            return;
+        }
+        let clicks = c.click_area("VIDEO", video::circle_area());
+        let Some(at) = c.pointer().filter(|&p| video::inside(p)) else {
+            return;
+        };
+        if !clicks.left && !clicks.right {
+            return;
+        }
+        let distance = |track: &Track| {
+            let place = radar.contact(track, world).position;
+            chart.place(place).distance(at)
+        };
+        let near = radar
+            .tracker
+            .tracks()
+            .iter()
+            .filter(|_| self.arpa.shown)
+            .map(|track| (distance(track), track.number()))
+            .filter(|&(distance, _)| distance < REACH)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, number)| number);
+        match near {
+            Some(number) if clicks.left => self.arpa.selected = Some(number),
+            Some(number) => radar.tracker.cancel(number),
+            None if clicks.left => {
+                let reach = f64::from(REACH / video::RADIUS) * chart.range;
+                let place = chart.locate(at);
+                match radar.acquire(place, reach.max(SHORTEST_REACH)) {
+                    Ok(number) => {
+                        self.arpa.selected = Some(number);
+                        self.arpa.shown = true;
+                    }
+                    Err(reason) => self.prompt(c, refusal(reason)),
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn draw_targets(&self, c: &Canvas, chart: &Chart, world: &World, radar: &Scanner) {
+        if !self.arpa.shown {
+            return;
+        }
+        let stroke = Stroke::new(1.3, c.palette.target);
+        let own = radar.speed.velocity(world);
+        if self.arpa.true_vectors {
+            self.draw_vector(c, chart, Vec2::ZERO, own, stroke);
+        }
+        for track in radar.tracker.tracks() {
+            let contact = radar.contact(track, world);
+            let at = chart.place(contact.position);
+            if track.is_settled() {
+                let velocity = if self.arpa.true_vectors {
+                    contact.velocity
+                } else {
+                    contact.relative
+                };
+                self.draw_vector(c, chart, contact.position, velocity, stroke);
+            }
+            if !video::inside(at) {
+                continue;
+            }
+            if track.is_lost() {
+                let corners = [
+                    vec2(0.0, -11.0),
+                    vec2(8.0, 0.0),
+                    vec2(0.0, 11.0),
+                    vec2(-8.0, 0.0),
+                ];
+                video::outline(c, &corners.map(|corner| at + corner), stroke, false);
+            } else if track.is_settled() {
+                video::circle(c, at, 2.5, stroke);
+            } else {
+                let square = Rect::from_center_size(at, vec2(22.0, 22.0));
+                let corners = [
+                    square.left_top(),
+                    square.right_top(),
+                    square.right_bottom(),
+                    square.left_bottom(),
+                ];
+                video::outline(c, &corners, stroke, true);
+            }
+            if self.arpa.numbers {
+                let label = track.number().to_string();
+                let place = at + vec2(14.0, 14.0);
+                c.text(place, Align2::LEFT_TOP, &label, 16.0, stroke.color);
+            }
+        }
+    }
+
+    /// Movement expected during the vector time.
+    fn draw_vector(&self, c: &Canvas, chart: &Chart, from: Vec2, velocity: Vec2, stroke: Stroke) {
+        let to = from + velocity * (self.arpa.vector_time * 60.0);
+        video::segment(c, [chart.place(from), chart.place(to)], stroke, false);
+    }
+
+    /// Kind and length of the vectors.
+    pub(super) fn vector_fields(&mut self, c: &mut Canvas, radar: &Scanner) {
+        let r = area(1160.0, 137.0, 1320.0, 165.0);
+        let clicks = c.react("VECTORS", r, Keys::Left);
+        // A reminder that vectors and trails do not show the same movement.
+        let mismatch = self.arpa.true_vectors != radar.trails.are_true();
+        let colour = if mismatch && !clicks.hovered {
+            c.palette.warning
+        } else {
+            c.text_colour(clicks.hovered)
+        };
+        c.frame(r, colour);
+        let name = if self.arpa.true_vectors {
+            "T VECTORS"
+        } else {
+            "R VECTORS"
+        };
+        c.centred(r, name, 20.0, colour);
+        if clicks.left {
+            self.arpa.true_vectors = !self.arpa.true_vectors;
+        }
+        let r = area(1320.0, 137.0, 1487.0, 165.0);
+        let time = format!("{:.1} MIN", self.arpa.vector_time);
+        self.number_field(c, "VECTOR TIME", r, &time, 20.0, Value::VectorTime);
+    }
+
+    /// Data of the selected target, unless a menu needs the place.
+    pub(super) fn target_box(&mut self, c: &Canvas, world: &World, radar: &Scanner) {
+        let Some(number) = self.arpa.selected else {
+            return;
+        };
+        let Some(track) = radar.tracker.get(number) else {
+            self.arpa.selected = None;
+            return;
+        };
+        let contact = radar.contact(track, world);
+        let title = format!("TARGET ( {number} )");
+        let ground = radar.speed.is_ground();
+        let heading = world.own.heading();
+        contact_box(c, &title, &contact, track.is_settled(), ground, heading);
+    }
+
+    pub(super) fn arpa_menu(
+        &mut self,
+        c: &mut Canvas,
+        line: impl Fn(usize) -> Rect,
+        radar: &mut Scanner,
+    ) {
+        let shown = if self.arpa.shown { "ON" } else { "OFF" };
+        if c.line("ARPA DATA", line(0), shown, Keys::Left).left {
+            self.arpa.shown = !self.arpa.shown;
+        }
+        let numbers = if self.arpa.numbers { "NUMBER" } else { "OFF" };
+        if c.line("TARGET ID", line(2), numbers, Keys::Left).left {
+            self.arpa.numbers = !self.arpa.numbers;
+        }
+        let count = radar.tracker.tracks().len().to_string();
+        c.pair(line(5), "TRK TARGETS", &count, c.palette.text);
+        let r = area(MENU.left(), 658.0, MENU.right(), 688.0);
+        let name = "CANCEL ALL TARGETS";
+        if c.key(name, r, name, 21.0, Keys::Left).left {
+            radar.tracker.cancel_all();
+        }
+    }
+}
+
+/// Box listing the position and movement of a target.
+fn contact_box(
+    c: &Canvas,
+    title: &str,
+    contact: &Contact,
+    is_settled: bool,
+    ground: bool,
+    heading: f64,
+) {
+    let white = c.palette.highlight;
+    c.frame(MENU, white);
+    let at = pos2(MENU.center().x, 414.0);
+    c.text(at, Align2::CENTER_CENTER, title, 25.0, white);
+
+    let row = |number: usize, name: &str, value: &str, unit: &str| {
+        let y = 451.0 + 35.0 * number as f32;
+        let text =
+            |x: f32, align: Align2, text: &str| c.text(Pos2::new(x, y), align, text, 24.0, white);
+        text(1212.0, Align2::LEFT_CENTER, name);
+        text(1400.0, Align2::RIGHT_CENTER, value);
+        text(1412.0, Align2::LEFT_CENTER, unit);
+    };
+    let degrees = |bearing| format::bearing(bearing).trim_end_matches('°').to_owned();
+    let approach = contact.approach();
+    let known = |value: String| {
+        if is_settled { value } else { "**.*".to_owned() }
+    };
+    // Data of the past are negative.
+    let sign = if approach.tcpa < 0.0 { -1.0 } else { 1.0 };
+    let minutes = |seconds: f64| match seconds / 60.0 {
+        m if m.abs() > LONGEST_TIME => "**.*".to_owned(),
+        m => one_decimal(m),
+    };
+    let crossing = contact
+        .bow_crossing(heading)
+        .filter(|crossing| crossing.time.abs() / 60.0 <= LONGEST_TIME);
+    let miles = |metres: f64| one_decimal(metres / NM);
+    let missing = || "**.*".to_owned();
+
+    row(0, "RANGE", &miles(contact.position.length()), "NM");
+    row(1, "T BRG", &degrees(contact.position.bearing()), "°");
+    row(2, "CPA", &known(miles(approach.cpa * sign)), "NM");
+    row(3, "TCPA", &known(minutes(approach.tcpa)), "MIN");
+    let (course, speed) = if ground {
+        ("COG", "SOG")
+    } else {
+        ("CSE", "STW")
+    };
+    row(4, course, &known(degrees(contact.velocity.bearing())), "°");
+    let knots = contact.velocity.length() / KNOT;
+    row(5, speed, &known(one_decimal(knots)), "KT");
+    let range = crossing.map_or_else(missing, |crossing| miles(crossing.range));
+    row(6, "BCR", &known(range), "NM");
+    let time = crossing.map_or_else(missing, |crossing| minutes(crossing.time));
+    row(7, "BCT", &known(time), "MIN");
+}

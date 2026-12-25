@@ -45,6 +45,8 @@ pub(crate) struct EchoPoint {
     pub range: f32,
     /// Signal to noise ratio with the medium pulse, at the centre of the beam.
     pub power: f32,
+    /// Number of the reflector it belongs to.
+    pub source: u32,
 }
 
 /// Reflectors of the exercise, own ship excepted.
@@ -133,6 +135,7 @@ pub(crate) fn echo_points(antenna: &Antenna, reflectors: &[Reflector]) -> Vec<Ec
                 bearing: bearing as f32,
                 range: range as f32,
                 power: received(antenna, range, reflector.height, cross_section) as f32,
+                source: index as u32,
             });
         });
     }

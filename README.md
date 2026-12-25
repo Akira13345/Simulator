@@ -30,6 +30,9 @@ quels boutons de la souris il accepte. Clic gauche pour agir, clic droit pour
 ouvrir un menu ou le fermer. Une barre se règle par un clic, un déplacement de
 la souris, puis un second clic.
 
+Pour suivre un navire, cliquer sur son écho : le vecteur apparaît après environ
+40 secondes, et devient précis après 3 minutes. Un clic droit abandonne la cible.
+
 ## Avancement
 
 Le projet avance par étapes, suivies dans les

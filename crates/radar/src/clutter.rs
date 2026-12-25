@@ -122,6 +122,17 @@ impl Clutter {
         }
     }
 
+    /// Clutter power at a place given from the antenna, and the part of an
+    /// echo that comes back from there through the rain.
+    pub fn at(&self, place: Vec2, fluctuation: &Fluctuation, speckle: u64) -> (f64, f64) {
+        let mut signal = [0f32; RANGE_BINS];
+        let mut passed = [1f32; RANGE_BINS];
+        let bearing = place.bearing();
+        self.add(bearing, fluctuation, speckle, 1, &mut signal, &mut passed);
+        let bin = ((place.length() / self.bin) as usize).min(RANGE_BINS - 1);
+        (signal[bin].into(), passed[bin].into())
+    }
+
     fn add_rain(&self, shower: &Shower, bearing: f64, signal: &mut [f32], passed: &mut [f32]) {
         let along = shower.centre.dot(Vec2::from_bearing(bearing, 1.0));
         let across = shower.centre.dot(shower.centre) - along * along;
