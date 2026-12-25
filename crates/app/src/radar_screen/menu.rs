@@ -25,6 +25,7 @@ pub enum Menu {
     Centre,
     Marker,
     Alarms,
+    PastPositions,
 }
 
 /// Value the mouse can be adjusting.
@@ -45,6 +46,9 @@ pub enum Value {
     IndexBearing,
     VectorTime,
     Limit(Limit),
+    TrialCourse,
+    TrialSpeed,
+    TrialDelay,
 }
 
 /// Limit under which a target raises an alarm.

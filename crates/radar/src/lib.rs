@@ -14,6 +14,7 @@ pub mod settings;
 mod speed;
 pub mod tracker;
 pub mod trails;
+mod trial;
 pub mod view;
 mod zones;
 
@@ -24,5 +25,6 @@ pub use settings::{AntiClutter, Band, Pulse, Settings};
 pub use speed::{SpeedInput, SpeedSource};
 pub use tracker::{Refusal, Track, Tracker};
 pub use trails::{TrailLength, Trails};
+pub use trial::Trial;
 pub use view::{Motion, Presentation, View};
 pub use zones::GuardZone;

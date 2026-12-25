@@ -10,6 +10,7 @@ mod menu;
 mod tests;
 mod theme;
 mod tools;
+mod trial;
 mod video;
 
 use eframe::egui::{Align2, CentralPanel, Color32, Frame, Rect, Ui, pos2, vec2};
@@ -21,7 +22,7 @@ use sim::geo::{KNOT, NM, wrap_tau};
 use sim::{Vec2, World};
 
 use crate::format;
-use arpa::Arpa;
+use arpa::{Arpa, PAST_INTERVALS};
 use canvas::{Canvas, Keys, area};
 use gpu::{Colours, Placement, Uploads};
 use measure::{Grab, Pick};
@@ -46,6 +47,7 @@ enum Page {
     Navigation,
     System,
     Tools,
+    Trial,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +193,7 @@ impl RadarScreen {
             if transmitting {
                 self.draw_zones(c, &chart, heading, radar);
                 self.draw_targets(c, &chart, world, radar);
+                self.draw_trial_warning(c, radar);
             }
         }
         let exit = self.menu_page(c, radar);
@@ -208,7 +211,7 @@ impl RadarScreen {
                 video::cursor(c, at);
                 self.cursor_box(c, &chart, at, world);
             }
-            None => self.soft_keys(c, radar),
+            None => self.soft_keys(c, world, radar),
         }
 
         match held {
@@ -265,7 +268,9 @@ impl RadarScreen {
                     Value::ManualSpeed => 0.1,
                     Value::Tuning => 0.002,
                     Value::Ebl(_) | Value::IndexBearing => 0.2,
-                    Value::VectorTime => 0.05,
+                    Value::VectorTime | Value::TrialDelay => 0.05,
+                    Value::TrialCourse => 0.2,
+                    Value::TrialSpeed => 0.05,
                     Value::Limit(limit) => {
                         if limit.is_time() {
                             0.05
@@ -292,6 +297,9 @@ impl RadarScreen {
             Value::Ebl(i) => self.tools.markers[i].bearing.to_degrees(),
             Value::Vrm(i) => self.tools.markers[i].range / NM,
             Value::VectorTime => self.arpa.vector_time,
+            Value::TrialCourse => radar.trial.course.to_degrees(),
+            Value::TrialSpeed => radar.trial.speed / KNOT,
+            Value::TrialDelay => radar.trial.time_left() / 60.0,
             Value::Limit(limit) => match limit {
                 Limit::Cpa => radar.limits.cpa / NM,
                 Limit::Tcpa => radar.limits.tcpa / 60.0,
@@ -319,6 +327,9 @@ impl RadarScreen {
             Value::VectorTime => {
                 self.arpa.vector_time = number.clamp(0.0, arpa::LONGEST_TIME);
             }
+            Value::TrialCourse => radar.trial.course = wrap_tau(number.to_radians()),
+            Value::TrialSpeed => radar.trial.speed = number.clamp(0.0, 75.0) * KNOT,
+            Value::TrialDelay => radar.trial.set_delay(number * 60.0),
             Value::Limit(limit) => {
                 let limits = &mut radar.limits;
                 match limit {
@@ -394,6 +405,11 @@ impl RadarScreen {
             Menu::Centre => vec![Item::new("MAX VIEW", false)],
             Menu::Marker => self.marker_items(radar),
             Menu::Alarms => self.alarm_items(radar),
+            Menu::PastPositions => PAST_INTERVALS
+                .iter()
+                .enumerate()
+                .map(|(i, &(name, _))| Item::new(name, i == self.arpa.past_interval))
+                .collect(),
         }
     }
 
@@ -425,6 +441,10 @@ impl RadarScreen {
             Menu::Centre => radar.view.look_ahead(heading, heading),
             Menu::Marker => self.choose_placing(index, radar),
             Menu::Alarms => self.choose_alarm(index, radar),
+            Menu::PastPositions => {
+                self.arpa.past_interval = index;
+                self.arpa.past = true;
+            }
         }
     }
 
@@ -889,7 +909,7 @@ impl RadarScreen {
     }
 
     /// The nine soft keys, or those of the open menu.
-    fn soft_keys(&mut self, c: &mut Canvas, radar: &mut Scanner) {
+    fn soft_keys(&mut self, c: &mut Canvas, world: &World, radar: &mut Scanner) {
         let place = |column: usize, row: usize| {
             let (x, y) = (1145.0 + 116.5 * column as f32, 879.0 + 52.3 * row as f32);
             area(x, y, x + 109.0, y + 43.0)
@@ -927,10 +947,15 @@ impl RadarScreen {
         if c.key("AZ", place(0, 0), "AZ", 25.0, Keys::Left).left {
             self.page = Page::GuardZones;
         }
-        // Keys without a function yet are never highlighted.
-        for (column, row, name) in [(0, 2, "TRIAL"), (1, 2, "MAPS")] {
-            c.label(place(column, row), name, 25.0);
+        let clicks = c.key("TRIAL", place(0, 2), "TRIAL", 25.0, Keys::Both);
+        if clicks.left {
+            self.open_trial(world, radar);
         }
+        if clicks.right && self.page == Page::Trial {
+            self.page = Page::None;
+        }
+        // Keys without a function yet are never highlighted.
+        c.label(place(1, 2), "MAPS", 25.0);
         let clicks = c.key("ARPA", place(0, 1), "ARPA", 25.0, Keys::Both);
         if clicks.left {
             self.page = Page::Arpa;
@@ -971,6 +996,7 @@ impl RadarScreen {
             Page::Tools => ("TOOLS", "EXIT TOOLS"),
             Page::GuardZones => ("GUARD ZONES", "EXIT GUARD ZONES"),
             Page::Limits => ("LIMITS & SETTINGS", "EXIT LIMITS"),
+            Page::Trial => ("TRIAL MANOEUVRE", "EXIT TRIAL"),
         };
         // The keys of the ARPA menu are below its box.
         let below = self.page == Page::Arpa;
@@ -990,6 +1016,7 @@ impl RadarScreen {
             Page::Arpa => self.arpa_menu(c, line, radar),
             Page::GuardZones => self.zones_menu(c, line, radar),
             Page::Limits => self.limits_menu(c, line, radar),
+            Page::Trial => self.trial_menu(c, line, radar),
             Page::Brilliance => {
                 let clicks = c.react("LEVEL", line(0), Keys::Both);
                 let colour = c.text_colour(clicks.hovered);
@@ -1132,12 +1159,13 @@ fn source_name(source: SpeedSource) -> &'static str {
 /// Title under the numeric keypad.
 fn value_title(value: Value) -> &'static str {
     match value {
-        Value::ManualSpeed => "SPEED",
+        Value::ManualSpeed | Value::TrialSpeed => "SPEED",
         Value::Set => "SET",
         Value::Drift => "DRIFT",
         Value::Ebl(_) | Value::IndexBearing => "BEARING",
         Value::Vrm(_) | Value::IndexRange => "RANGE",
-        Value::VectorTime => "MINUTES",
+        Value::VectorTime | Value::TrialDelay => "MINUTES",
+        Value::TrialCourse => "COURSE",
         Value::Limit(limit) => limit.name(),
         Value::Gain | Value::Rain | Value::Sea | Value::Tuning | Value::Brilliance(_) => "",
     }
