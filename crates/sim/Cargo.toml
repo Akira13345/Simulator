@@ -1,0 +1,6 @@
+[package]
+name = "sim"
+description = "Ship, target and environment simulation, free of any display code"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
