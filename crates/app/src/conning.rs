@@ -1,13 +1,11 @@
 //! Conning screen: ship controls and instruments.
 
-use eframe::egui::{
-    self, Align, Color32, ComboBox, DragValue, Layout, Panel, RichText, Slider, Ui,
-};
+use eframe::egui::{self, Align, Color32, DragValue, Layout, Panel, RichText, Slider, Ui};
 use sim::geo::{KNOT, wrap_tau};
 use sim::ship::MAX_RUDDER;
-use sim::{EngineOrder, ShipModel, SteeringMode};
+use sim::{EngineOrder, SteeringMode};
 
-use crate::simulator::{RATES, Simulator};
+use crate::simulator::Simulator;
 use crate::{format, plan_view};
 
 const AHEAD: Color32 = Color32::from_rgb(38, 110, 62);
@@ -16,7 +14,6 @@ const STOP: Color32 = Color32::from_rgb(150, 116, 30);
 
 pub fn show(sim: &mut Simulator, ui: &mut Ui) {
     Panel::top("instruments").show(ui, |ui| instruments(sim, ui));
-    Panel::bottom("session").show(ui, |ui| session(sim, ui));
     Panel::right("controls")
         .resizable(false)
         .exact_size(250.0)
@@ -210,51 +207,4 @@ fn lever(
         .show_value(false);
     let changed = ui.add(slider).labelled_by(label).changed();
     (changed, reset)
-}
-
-fn session(sim: &mut Simulator, ui: &mut Ui) {
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let label = if sim.paused { "Reprendre" } else { "Pause" };
-        if ui.button(label).clicked() {
-            sim.paused = !sim.paused;
-        }
-        for rate in RATES {
-            ui.selectable_value(&mut sim.rate, rate, format!("×{rate}"));
-        }
-        ui.separator();
-        ui.monospace(format::clock(sim.world.time()));
-        ui.separator();
-        let position = sim.world.frame.to_geo(sim.world.own.position());
-        ui.monospace(format::position(position));
-
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let current = sim.world.own.model();
-            let mut chosen = current;
-            if ui.button("Recommencer").clicked() {
-                sim.restart(current);
-            }
-            ComboBox::from_id_salt("own ship")
-                .selected_text(ship_name(current))
-                .show_ui(ui, |ui| {
-                    for model in ShipModel::ALL {
-                        ui.selectable_value(&mut chosen, model, ship_name(model));
-                    }
-                })
-                .response
-                .on_hover_text("Changer de navire recommence l'exercice");
-            if chosen != current {
-                sim.restart(chosen);
-            }
-        });
-    });
-    ui.add_space(4.0);
-}
-
-fn ship_name(model: ShipModel) -> &'static str {
-    match model {
-        ShipModel::Container => "Porte-conteneurs 300 m",
-        ShipModel::Bulk => "Vraquier 225 m",
-        ShipModel::Ferry => "Ferry 185 m",
-    }
 }

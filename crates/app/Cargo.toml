@@ -5,6 +5,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+radar = { path = "../radar" }
 sim = { path = "../sim" }
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu"] }
 

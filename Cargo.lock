@@ -1677,6 +1677,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
+name = "radar"
+version = "0.1.0"
+dependencies = [
+ "sim",
+]
+
+[[package]]
 name = "range-alloc"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1898,8 +1905,10 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 name = "simulator"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "eframe",
  "egui_kittest",
+ "radar",
  "sim",
 ]
 

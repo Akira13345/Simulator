@@ -38,6 +38,19 @@ impl VesselKind {
             Self::Tug => (32.0, 12.0),
         }
     }
+
+    /// Height of the hull and superstructure above the water, in metres.
+    pub fn height(self) -> f64 {
+        match self {
+            Self::Container => 45.0,
+            Self::Bulk => 30.0,
+            Self::Tanker => 32.0,
+            Self::Ferry => 34.0,
+            Self::Fishing => 7.0,
+            Self::Sailing => 14.0,
+            Self::Tug => 12.0,
+        }
+    }
 }
 
 /// What a target intends to do.
