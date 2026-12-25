@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, PaintCallbackInfo, Pos2};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState, wgpu};
+use radar::trails::{CELLS_PER_RADIUS, GRID};
 use radar::{RANGE_BINS, SPOKES, Scanner, VIEW_RATIO};
 
 /// What the shader needs to know; mirrors `Display` in `shader.wgsl`.
@@ -15,10 +16,14 @@ struct Uniforms {
     top: f32,
     own: [f32; 2],
     view_ratio: f32,
-    padding: f32,
+    trail_cells: f32,
+    trail_own: [f32; 2],
+    trail_now: f32,
+    trail_age: f32,
     sea: [f32; 4],
     faint: [f32; 4],
     bright: [f32; 4],
+    trail: [f32; 4],
 }
 
 /// How the picture is placed on the display.
@@ -32,6 +37,12 @@ pub struct Placement {
     pub top: f32,
     /// Own ship from the centre in radii, right and up.
     pub own: [f32; 2],
+    /// Own ship on the trail grid, in cells.
+    pub trail_own: [f32; 2],
+    /// Time stamp of the present time.
+    pub trail_now: f32,
+    /// Longest trail age shown, in time stamps.
+    pub trail_age: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +50,7 @@ pub struct Colours {
     pub sea: egui::Color32,
     pub faint: egui::Color32,
     pub bright: egui::Color32,
+    pub trail: egui::Color32,
 }
 
 /// Consecutive spokes to copy into the texture.
@@ -47,14 +59,23 @@ struct Rows {
     pixels: Vec<u8>,
 }
 
-/// Spokes waiting for the next frame that is really drawn.
+#[derive(Default)]
+struct Queue {
+    rows: Vec<Rows>,
+    trails: Option<Vec<u16>>,
+}
+
+/// Data waiting for the next frame that is really drawn.
 #[derive(Clone, Default)]
-pub struct Uploads(Arc<Mutex<Vec<Rows>>>);
+pub struct Uploads(Arc<Mutex<Queue>>);
 
 impl Uploads {
-    /// Queues the spokes painted since the last call.
+    /// Queues what changed since the last call.
     pub fn collect(&self, scanner: &mut Scanner) {
         let mut queue = self.0.lock().expect("no thread panics with the queue");
+        if scanner.trails.take_dirty() {
+            queue.trails = Some(scanner.trails.stamps().to_vec());
+        }
         for run in scanner.take_dirty() {
             let mut pixels = Vec::with_capacity(run.len() * RANGE_BINS);
             for spoke in run.clone() {
@@ -62,9 +83,9 @@ impl Uploads {
             }
             if run.len() == SPOKES {
                 // A complete picture makes older rows useless.
-                queue.clear();
+                queue.rows.clear();
             }
-            queue.push(Rows {
+            queue.rows.push(Rows {
                 first: run.start as u32,
                 pixels,
             });
@@ -77,6 +98,7 @@ struct Pipeline {
     bindings: wgpu::BindGroup,
     uniforms: wgpu::Buffer,
     video: wgpu::Texture,
+    trails: wgpu::Texture,
 }
 
 /// Prepares the shader. Must run once before the radar screen is drawn.
@@ -89,20 +111,25 @@ pub fn install(state: &RenderState) {
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let video = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("radar video"),
-        size: wgpu::Extent3d {
-            width: RANGE_BINS as u32,
-            height: SPOKES as u32,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Uint,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
+    let texture = |label, width, height, format| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: extent(width, height),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    };
+    let video = texture(
+        "radar video",
+        RANGE_BINS,
+        SPOKES,
+        wgpu::TextureFormat::R8Uint,
+    );
+    let trails = texture("radar trails", GRID, GRID, wgpu::TextureFormat::R16Uint);
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("radar picture"),
         layout: None,
@@ -138,6 +165,12 @@ pub fn install(state: &RenderState) {
                     &video.create_view(&wgpu::TextureViewDescriptor::default()),
                 ),
             },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(
+                    &trails.create_view(&wgpu::TextureViewDescriptor::default()),
+                ),
+            },
         ],
     });
     state.renderer.write().callback_resources.insert(Pipeline {
@@ -145,7 +178,46 @@ pub fn install(state: &RenderState) {
         bindings,
         uniforms,
         video,
+        trails,
     });
+}
+
+fn extent(width: usize, height: usize) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: width as u32,
+        height: height as u32,
+        depth_or_array_layers: 1,
+    }
+}
+
+/// Copies complete rows of `width` elements into a texture.
+fn write_rows(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    first: u32,
+    data: &[u8],
+    width: usize,
+    element: usize,
+) {
+    let origin = wgpu::Origin3d {
+        x: 0,
+        y: first,
+        z: 0,
+    };
+    let destination = wgpu::TexelCopyTextureInfo {
+        texture,
+        mip_level: 0,
+        origin,
+        aspect: wgpu::TextureAspect::All,
+    };
+    let stride = width * element;
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(stride as u32),
+        rows_per_image: None,
+    };
+    let size = extent(width, data.len() / stride);
+    queue.write_texture(destination, data, layout, size);
 }
 
 /// Shape that draws the picture inside the video circle.
@@ -178,35 +250,18 @@ impl CallbackTrait for Picture {
         let Some(pipeline) = resources.get::<Pipeline>() else {
             return Vec::new();
         };
-        let mut rows = self
+        let mut waiting = self
             .uploads
             .0
             .lock()
             .expect("no thread panics with the queue");
-        for rows in rows.drain(..) {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &pipeline.video,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: rows.first,
-                        z: 0,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &rows.pixels,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(RANGE_BINS as u32),
-                    rows_per_image: None,
-                },
-                wgpu::Extent3d {
-                    width: RANGE_BINS as u32,
-                    height: (rows.pixels.len() / RANGE_BINS) as u32,
-                    depth_or_array_layers: 1,
-                },
-            );
+        for rows in waiting.rows.drain(..) {
+            let video = &pipeline.video;
+            write_rows(queue, video, rows.first, &rows.pixels, RANGE_BINS, 1);
+        }
+        if let Some(stamps) = waiting.trails.take() {
+            let bytes = bytemuck::cast_slice(&stamps);
+            write_rows(queue, &pipeline.trails, 0, bytes, GRID, 2);
         }
 
         let scale = screen.pixels_per_point;
@@ -219,10 +274,14 @@ impl CallbackTrait for Picture {
             top: p.top,
             own: p.own,
             view_ratio: VIEW_RATIO as f32,
-            padding: 0.0,
+            trail_cells: CELLS_PER_RADIUS as f32,
+            trail_own: p.trail_own,
+            trail_now: p.trail_now,
+            trail_age: p.trail_age,
             sea: colour(self.colours.sea),
             faint: colour(self.colours.faint),
             bright: colour(self.colours.bright),
+            trail: colour(self.colours.trail),
         };
         queue.write_buffer(&pipeline.uniforms, 0, bytemuck::bytes_of(&uniforms));
         Vec::new()

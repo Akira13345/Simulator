@@ -8,6 +8,12 @@ mod echo;
 mod receiver;
 mod scanner;
 pub mod settings;
+mod speed;
+pub mod trails;
+pub mod view;
 
 pub use scanner::{RANGE_BINS, SPOKES, Scanner, VIEW_RATIO};
 pub use settings::{Band, Pulse, Settings};
+pub use speed::{SpeedInput, SpeedSource};
+pub use trails::{TrailLength, Trails};
+pub use view::{Motion, Presentation, View};

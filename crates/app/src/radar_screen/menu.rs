@@ -1,6 +1,6 @@
 //! Drop-down menus and values adjusted with the mouse.
 
-use eframe::egui::{Pos2, Rect, pos2, vec2};
+use eframe::egui::{self, Pos2, Rect, pos2, vec2};
 
 use super::canvas::{Canvas, Keys, SIZE};
 use super::theme::Part;
@@ -18,6 +18,11 @@ pub enum Menu {
     UserData,
     Level,
     CursorData,
+    Presentation,
+    Motion,
+    Speed,
+    Trails,
+    Centre,
 }
 
 /// Value the mouse can be adjusting.
@@ -25,10 +30,22 @@ pub enum Menu {
 pub enum Value {
     Gain,
     Brilliance(Part),
+    ManualSpeed,
+    Set,
+    Drift,
+}
+
+/// How the mouse changes the value being adjusted.
+#[derive(Debug, Clone, Copy)]
+pub enum Change {
+    /// New level of a control bar, from 0 to 1.
+    Level(f32),
+    /// Movement to the right, in units of the grid.
+    Shift(f32),
 }
 
 /// Whatever has taken hold of the mouse.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub enum Hold {
     #[default]
     None,
@@ -38,20 +55,25 @@ pub enum Hold {
     },
     Adjust {
         value: Value,
-        /// Control bar that follows the mouse.
-        bar: Rect,
+        /// Control bar that follows the mouse, unless it is a number.
+        bar: Option<Rect>,
         /// Time of the last movement.
         moved: f64,
+    },
+    Keypad {
+        value: Value,
+        at: Pos2,
+        text: String,
     },
 }
 
 impl Hold {
-    pub fn is_free(self) -> bool {
+    pub fn is_free(&self) -> bool {
         matches!(self, Self::None)
     }
 
-    pub fn adjusts(self, wanted: Value) -> bool {
-        matches!(self, Self::Adjust { value, .. } if value == wanted)
+    pub fn adjusts(&self, wanted: Value) -> bool {
+        matches!(self, Self::Adjust { value, .. } if *value == wanted)
     }
 
     pub fn open(&mut self, menu: Menu, c: &Canvas) {
@@ -59,34 +81,44 @@ impl Hold {
         *self = Self::Menu { menu, at };
     }
 
-    pub fn adjust_bar(&mut self, value: Value, bar: Rect, c: &Canvas) {
+    pub fn adjust(&mut self, value: Value, bar: Option<Rect>, c: &Canvas) {
         let moved = c.ui.input(|i| i.time);
         *self = Self::Adjust { value, bar, moved };
     }
 
-    /// Follows the mouse. Returns the value being adjusted and its new level
-    /// from 0 to 1, if the mouse moved.
-    pub fn follow(&mut self, c: &Canvas) -> Option<(Value, f32)> {
+    pub fn keypad(&mut self, value: Value, c: &Canvas) {
+        let at = c.pointer().unwrap_or(pos2(0.0, 0.0));
+        let text = String::new();
+        *self = Self::Keypad { value, at, text };
+    }
+
+    /// Follows the mouse. Returns the value being adjusted and how it
+    /// changes, if the mouse moved.
+    pub fn follow(&mut self, c: &Canvas) -> Option<(Value, Change)> {
         let Self::Adjust { value, bar, moved } = self else {
             return None;
         };
         let value = *value;
         c.hide_mouse();
-        let (time, moving, clicked) = c.ui.input(|i| {
-            let moving = i.pointer.delta() != vec2(0.0, 0.0);
-            (i.time, moving, i.pointer.any_click())
+        let (time, delta, wheel, clicked) = c.ui.input(|i| {
+            let wheel = i.smooth_scroll_delta().y;
+            (i.time, i.pointer.delta(), wheel, i.pointer.any_click())
         });
-        let level = c
-            .pointer()
-            .filter(|_| moving)
-            .map(|p| ((p.x - bar.left()) / bar.width()).clamp(0.0, 1.0));
+        let moving = delta != vec2(0.0, 0.0) || wheel != 0.0;
+        let change = match bar {
+            _ if !moving => None,
+            Some(bar) => c
+                .pointer()
+                .map(|p| Change::Level(((p.x - bar.left()) / bar.width()).clamp(0.0, 1.0))),
+            None => Some(Change::Shift(delta.x / c.scale() + wheel)),
+        };
         if moving {
             *moved = time;
         }
         if clicked || time - *moved > ADJUST_TIMEOUT {
             *self = Self::None;
         }
-        level.map(|level| (value, level))
+        change.map(|change| (value, change))
     }
 }
 
@@ -140,4 +172,99 @@ pub fn drop_down(c: &mut Canvas, at: Pos2, items: &[Item]) -> (Option<usize>, bo
     }
     let clicked_away = c.ui.input(|i| i.pointer.any_click());
     (chosen, chosen.is_some() || clicked_away)
+}
+
+/// What the user did with a numeric keypad.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Entry {
+    Pending,
+    Cancelled,
+    /// Number typed, or `None` if the field was left empty.
+    Entered(Option<f64>),
+}
+
+const KEYPAD: [[&str; 3]; 4] = [
+    ["1", "2", "3"],
+    ["4", "5", "6"],
+    ["7", "8", "9"],
+    ["<", "0", "."],
+];
+
+/// Draws a numeric keypad, which also takes keys typed on the keyboard.
+pub fn keypad(c: &mut Canvas, at: Pos2, title: &str, text: &mut String) -> Entry {
+    let size = vec2(200.0, 208.0);
+    let min = pos2(
+        at.x.min(SIZE.x - size.x).max(0.0),
+        at.y.min(SIZE.y - size.y).max(0.0),
+    );
+    let whole = Rect::from_min_size(min, size);
+    c.fill(whole, c.palette.menu);
+    c.frame(whole, c.palette.highlight);
+    c.modal = false;
+
+    let mut typed = c.ui.input(|i| {
+        let events = i.events.iter();
+        events
+            .filter_map(|e| match e {
+                egui::Event::Text(t) => Some(t.replace(',', ".")),
+                _ => None,
+            })
+            .collect::<String>()
+    });
+    let pressed = |key| c.ui.input(|i| i.key_pressed(key));
+    if pressed(egui::Key::Backspace) {
+        typed.push('<');
+    }
+    let mut entered = pressed(egui::Key::Enter);
+    let mut cancelled = pressed(egui::Key::Escape);
+
+    let white = c.palette.highlight;
+    let mut key = |name: &str, r: Rect| {
+        let clicks = c.react(&format!("keypad {name}"), r, Keys::Left);
+        let colour = if clicks.hovered {
+            c.palette.active
+        } else {
+            white
+        };
+        c.frame(r, colour);
+        c.centred(r, name, 20.0, colour);
+        clicks.left
+    };
+    for (row, names) in KEYPAD.iter().enumerate() {
+        for (column, name) in names.iter().enumerate() {
+            let corner = min + vec2(8.0 + 29.0 * column as f32, 8.0 + 31.0 * row as f32);
+            if key(name, Rect::from_min_size(corner, vec2(25.0, 27.0))) {
+                typed.push_str(name);
+            }
+        }
+    }
+    let wide = vec2(94.0, 27.0);
+    cancelled |= key("CANCEL", Rect::from_min_size(min + vec2(98.0, 8.0), wide));
+    entered |= key("ENTER", Rect::from_min_size(min + vec2(98.0, 101.0), wide));
+
+    for character in typed.chars() {
+        match character {
+            '<' => {
+                text.pop();
+            }
+            '.' if !text.contains('.') => text.push('.'),
+            digit if digit.is_ascii_digit() && text.len() < 6 => text.push(digit),
+            _ => {}
+        }
+    }
+    let line = |y: f32, text: &str| {
+        let r = Rect::from_min_size(min + vec2(0.0, y), vec2(size.x, 28.0));
+        c.centred(r, text, 20.0, white);
+    };
+    line(140.0, text);
+    line(174.0, title);
+
+    cancelled |= c.ui.input(|i| i.pointer.secondary_clicked());
+    if cancelled {
+        Entry::Cancelled
+    } else if entered {
+        Entry::Entered(text.parse().ok())
+    } else {
+        Entry::Pending
+    }
 }
