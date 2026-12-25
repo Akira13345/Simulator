@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 
+use crate::ais::Identity;
 use crate::environment::Environment;
 use crate::geo::{NM, Vec2, wrap_pi, wrap_tau};
 
@@ -70,8 +71,11 @@ pub struct Target {
     pub plan: Plan,
     /// Speed through the water the target is aiming for.
     pub ordered_speed: f64,
+    /// What its transponder says; `None` without a transponder.
+    pub ais: Option<Identity>,
     position: Vec2,
     heading: f64,
+    turn_rate: f64,
     speed: f64,
     ground_velocity: Vec2,
 }
@@ -97,11 +101,19 @@ impl Target {
             kind,
             plan,
             ordered_speed: speed,
+            ais: None,
             position,
             heading: wrap_tau(heading),
+            turn_rate: 0.0,
             speed,
             ground_velocity: Vec2::from_bearing(heading, speed),
         }
+    }
+
+    /// Fits the target with a transponder.
+    pub fn with_ais(mut self, identity: Identity) -> Self {
+        self.ais = Some(identity);
+        self
     }
 
     pub fn position(&self) -> Vec2 {
@@ -110,6 +122,11 @@ impl Target {
 
     pub fn heading(&self) -> f64 {
         self.heading
+    }
+
+    /// Radians per second, positive to starboard.
+    pub fn turn_rate(&self) -> f64 {
+        self.turn_rate
     }
 
     /// Speed through the water.
@@ -128,7 +145,9 @@ impl Target {
         let radius = TURN_RADIUS * self.kind.dimensions().0;
         let turn = self.speed.abs() / radius * dt;
         let error = wrap_pi(ordered - self.heading);
-        self.heading = wrap_tau(self.heading + error.clamp(-turn, turn));
+        let turned = error.clamp(-turn, turn);
+        self.heading = wrap_tau(self.heading + turned);
+        self.turn_rate = turned / dt;
 
         let change = ACCELERATION * dt;
         self.speed += (self.ordered_speed - self.speed).clamp(-change, change);

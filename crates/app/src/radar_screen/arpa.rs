@@ -3,10 +3,11 @@
 use std::time::Duration;
 
 use eframe::egui::{Align2, Pos2, Rect, Stroke, pos2, vec2};
-use radar::{Alarm, AlarmKind, Contact, Refusal, Scanner, Track};
+use radar::{Alarm, AlarmKind, Contact, Refusal, Scanner, TargetId, Track};
 use sim::geo::{KNOT, NM};
 use sim::{Vec2, World};
 
+use super::ais;
 use super::canvas::{Canvas, Keys, area};
 use super::menu::{Item, Limit, Menu, Value};
 use super::video::{self, Chart};
@@ -50,8 +51,10 @@ pub struct Arpa {
     pub past: bool,
     /// Time between the dots, among [`PAST_INTERVALS`].
     pub past_interval: usize,
-    /// Number of the target whose data are shown.
-    pub selected: Option<usize>,
+    /// Target whose data are shown.
+    pub selected: Option<TargetId>,
+    /// The box shows what the ship says about itself, not its movement.
+    pub identity: bool,
     /// Vectors go back by themselves to the kind that suits the motion.
     pub vector_timeout: bool,
     /// Time from which the vectors have not matched the motion.
@@ -72,6 +75,7 @@ impl Default for Arpa {
             past: false,
             past_interval: 2,
             selected: None,
+            identity: false,
             vector_timeout: false,
             mismatch_since: None,
             buzzer: false,
@@ -112,30 +116,52 @@ impl RadarScreen {
             let place = radar.contact(track, world).position;
             chart.place(place).distance(at)
         };
-        let near = radar
-            .tracker
-            .tracks()
-            .iter()
-            .filter(|_| self.arpa.shown)
-            .map(|track| (distance(track), track.number()))
-            .filter(|&(distance, _)| distance < REACH)
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, number)| number);
-        match near {
-            Some(number) if clicks.left => self.arpa.selected = Some(number),
-            Some(number) => radar.tracker.cancel(number),
-            None if clicks.left => {
+        let shown = self.arpa.shown;
+        let tracks = radar.tracker.tracks().iter().filter(|_| shown);
+        let track = nearest(tracks.map(|t| (distance(t), t.number())));
+        let ships = radar.ais.targets().iter().filter(|_| shown);
+        let ship = nearest(ships.map(|t| {
+            let place = t.contact(world).position;
+            (chart.place(place).distance(at), t.number())
+        }));
+        if clicks.right {
+            match (track, ship) {
+                (Some(number), _) => radar.tracker.cancel(number),
+                (None, Some(number)) => radar.ais.activate(number, false),
+                (None, None) => {}
+            }
+            return;
+        }
+
+        // The radio target comes first. The next clicks go to the echo under
+        // it, then back and forth.
+        let selected = self.arpa.selected;
+        let asleep = |&number: &usize| radar.ais.get(number).is_some_and(|t| !t.active);
+        let next = match (track.map(TargetId::Track), ship.map(TargetId::Ais)) {
+            (_, Some(id)) if ship.as_ref().is_some_and(asleep) => Some(id),
+            (Some(id), Some(other)) if selected == Some(id) => Some(other),
+            (Some(id), _) => Some(id),
+            (None, Some(id)) if selected != Some(id) => Some(id),
+            (None, _) => None,
+        };
+        match next {
+            Some(id) => {
+                if let TargetId::Ais(number) = id {
+                    radar.ais.activate(number, true);
+                }
+                self.arpa.selected = Some(id);
+            }
+            None => {
                 let reach = f64::from(REACH / video::RADIUS) * chart.range;
                 let place = chart.locate(at);
                 match radar.acquire(place, reach.max(SHORTEST_REACH)) {
                     Ok(number) => {
-                        self.arpa.selected = Some(number);
+                        self.arpa.selected = Some(TargetId::Track(number));
                         self.arpa.shown = true;
                     }
                     Err(reason) => self.prompt(c, refusal(reason)),
                 }
             }
-            None => {}
         }
     }
 
@@ -154,24 +180,20 @@ impl RadarScreen {
                 Some(trial) => trial.own_path(own, seconds),
                 None => [own * seconds; 2],
             };
-            draw_vector(c, chart, Vec2::ZERO, path, green);
+            draw_vector(c, chart, Vec2::ZERO, path, green, false);
         }
+        self.draw_ais(c, chart, world, radar, lit);
         for track in radar.tracker.tracks() {
             let contact = radar.contact(track, world);
             let at = chart.place(contact.position);
-            let alarm = radar.alarms.of(track.number());
+            let id = TargetId::Track(track.number());
+            let alarm = radar.alarms.of(id);
             let is_danger = [AlarmKind::Approach, AlarmKind::BowCrossing]
                 .iter()
-                .any(|&kind| radar.alarms.has(kind, Some(track.number())));
+                .any(|&kind| radar.alarms.has(kind, Some(id)));
             let stroke = if is_danger { red } else { green };
             if track.is_settled() {
-                let from = contact.position;
-                let path = match trial {
-                    _ if self.arpa.true_vectors => [from + contact.velocity * seconds; 2],
-                    Some(trial) => trial.relative_path(&contact, seconds),
-                    None => [from + contact.relative * seconds; 2],
-                };
-                draw_vector(c, chart, from, path, stroke);
+                self.draw_movement(c, chart, &contact, radar, world, stroke, false);
             }
             if self.arpa.past {
                 let interval = PAST_INTERVALS[self.arpa.past_interval].1;
@@ -211,6 +233,31 @@ impl RadarScreen {
         }
     }
 
+    /// Vector of a target, bent by the trial manoeuvre if there is one.
+    #[expect(clippy::too_many_arguments)]
+    pub(super) fn draw_movement(
+        &self,
+        c: &Canvas,
+        chart: &Chart,
+        contact: &Contact,
+        radar: &Scanner,
+        world: &World,
+        stroke: Stroke,
+        dashed: bool,
+    ) {
+        let seconds = self.arpa.vector_time * 60.0;
+        let from = contact.position;
+        let path = if self.arpa.true_vectors {
+            [from + contact.velocity * seconds; 2]
+        } else if radar.trial.is_running() {
+            let own = radar.speed.velocity(world);
+            radar.trial.relative_path(contact, own, seconds)
+        } else {
+            [from + contact.relative * seconds; 2]
+        };
+        draw_vector(c, chart, from, path, stroke, dashed);
+    }
+
     pub(super) fn vectors_name(&self) -> &'static str {
         if self.arpa.true_vectors {
             "T VECTORS"
@@ -248,19 +295,37 @@ impl RadarScreen {
     }
 
     /// Data of the selected target, unless a menu needs the place.
-    pub(super) fn target_box(&mut self, c: &Canvas, world: &World, radar: &Scanner) {
-        let Some(number) = self.arpa.selected else {
-            return;
-        };
-        let Some(track) = radar.tracker.get(number) else {
-            self.arpa.selected = None;
-            return;
-        };
-        let contact = radar.contact(track, world);
-        let title = format!("TARGET ( {number} )");
-        let ground = radar.speed.is_ground();
+    pub(super) fn target_box(&mut self, c: &mut Canvas, world: &World, radar: &Scanner) {
         let heading = world.own.heading();
-        contact_box(c, &title, &contact, track.is_settled(), ground, heading);
+        match self.arpa.selected {
+            Some(TargetId::Track(number)) => {
+                let Some(track) = radar.tracker.get(number) else {
+                    self.arpa.selected = None;
+                    return;
+                };
+                box_title(c, &format!("TARGET ( {number} )"));
+                let contact = radar.contact(track, world);
+                let ground = radar.speed.is_ground();
+                contact_box(c, &contact, track.is_settled(), ground, heading);
+            }
+            Some(TargetId::Ais(number)) => {
+                let Some(target) = radar.ais.get(number) else {
+                    self.arpa.selected = None;
+                    return;
+                };
+                if c.react("TARGET DATA", MENU, Keys::Left).left {
+                    self.arpa.identity = !self.arpa.identity;
+                }
+                box_title(c, &format!("TARGET (     {number} )"));
+                ais::title_mark(c, pos2(MENU.center().x + 39.0, 414.0));
+                if self.arpa.identity {
+                    ais::identity_box(c, target);
+                } else {
+                    contact_box(c, &target.contact(world), true, true, heading);
+                }
+            }
+            None => {}
+        }
     }
 
     pub(super) fn arpa_menu(
@@ -285,6 +350,10 @@ impl RadarScreen {
         let numbers = if self.arpa.numbers { "NUMBER" } else { "OFF" };
         if c.line("TARGET ID", line(2), numbers, Keys::Left).left {
             self.arpa.numbers = !self.arpa.numbers;
+        }
+        let received = if radar.ais.on { "ON" } else { "OFF" };
+        if c.line("AIS DATA", line(3), received, Keys::Left).left {
+            radar.ais.on = !radar.ais.on;
         }
         let count = radar.tracker.tracks().len().to_string();
         c.pair(line(5), "TRK TARGETS", &count, c.palette.text);
@@ -342,7 +411,8 @@ impl RadarScreen {
         };
         c.frame(r, c.text_colour(clicks.hovered));
         if pending.is_none() || blink(c) {
-            c.centred(r, &text, 31.0, colour);
+            let size = if text.len() > 13 { 25.0 } else { 31.0 };
+            c.centred(r, &text, size, colour);
         }
         if clicks.left {
             radar.alarms.acknowledge();
@@ -374,11 +444,18 @@ impl RadarScreen {
 
 /// Movement expected during the vector time, in two parts when own ship would
 /// manoeuvre in the meantime.
-fn draw_vector(c: &Canvas, chart: &Chart, from: Vec2, path: [Vec2; 2], stroke: Stroke) {
+fn draw_vector(
+    c: &Canvas,
+    chart: &Chart,
+    from: Vec2,
+    path: [Vec2; 2],
+    stroke: Stroke,
+    dashed: bool,
+) {
     let [from, turn, end] = [from, path[0], path[1]].map(|place| chart.place(place));
-    video::segment(c, [from, turn], stroke, false);
+    video::segment(c, [from, turn], stroke, dashed);
     if turn != end {
-        video::segment(c, [turn, end], stroke, false);
+        video::segment(c, [turn, end], stroke, dashed);
     }
 }
 
@@ -391,7 +468,8 @@ fn alarm_name(alarm: Alarm) -> String {
         AlarmKind::TracksFull => "TRACKS FULL",
     };
     match alarm.target {
-        Some(number) => format!("{name} {number}"),
+        Some(TargetId::Track(number)) => format!("{name} {number}"),
+        Some(TargetId::Ais(number)) => format!("{name} AIS {number}"),
         None => name.to_owned(),
     }
 }
@@ -436,20 +514,25 @@ fn draw_alarm(c: &Canvas, at: Pos2, kind: AlarmKind, stroke: Stroke) {
     }
 }
 
-/// Box listing the position and movement of a target.
-fn contact_box(
-    c: &Canvas,
-    title: &str,
-    contact: &Contact,
-    is_settled: bool,
-    ground: bool,
-    heading: f64,
-) {
+/// Closest of the targets within reach of the mouse, given with their distance
+/// on the grid.
+fn nearest(targets: impl Iterator<Item = (f32, usize)>) -> Option<usize> {
+    targets
+        .filter(|&(distance, _)| distance < REACH)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, number)| number)
+}
+
+fn box_title(c: &Canvas, title: &str) {
     let white = c.palette.highlight;
     c.frame(MENU, white);
     let at = pos2(MENU.center().x, 414.0);
     c.text(at, Align2::CENTER_CENTER, title, 25.0, white);
+}
 
+/// Position and movement of a target.
+fn contact_box(c: &Canvas, contact: &Contact, is_settled: bool, ground: bool, heading: f64) {
+    let white = c.palette.highlight;
     let row = |number: usize, name: &str, value: &str, unit: &str| {
         let y = 451.0 + 35.0 * number as f32;
         let text =

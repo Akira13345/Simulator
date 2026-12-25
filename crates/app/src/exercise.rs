@@ -2,13 +2,15 @@
 
 use std::collections::VecDeque;
 
+use sim::ais::Identity;
 use sim::geo::{KNOT, LatLon, LocalFrame, NM};
 use sim::{
     EngineOrder, Environment, OwnShip, Plan, ShipModel, Shower, Target, Vec2, VesselKind, World,
 };
 
 /// Open sea west of Brittany, with one target for each kind of encounter, a
-/// fresh south-westerly breeze and a shower to port.
+/// fresh south-westerly breeze and a shower to port. The fisherman has switched
+/// his transponder off.
 pub fn open_sea(model: ShipModel) -> World {
     let frame = LocalFrame::new(LatLon {
         lat: 48.0,
@@ -36,21 +38,24 @@ pub fn open_sea(model: ShipModel) -> World {
             at(0.2, 9.0),
             heading(180.0),
             13.0 * KNOT,
-        ),
+        )
+        .with_ais(Identity::imaginary(1)),
         Target::new(
             "Traversier",
             VesselKind::Bulk,
             at(5.0, 5.5),
             heading(270.0),
             12.0 * KNOT,
-        ),
+        )
+        .with_ais(Identity::imaginary(2)),
         Target::new(
             "Rattrapé",
             VesselKind::Tug,
             at(-0.6, 3.0),
             heading(5.0),
             6.0 * KNOT,
-        ),
+        )
+        .with_ais(Identity::imaginary(3)),
         Target::new(
             "Pêcheur",
             VesselKind::Fishing,

@@ -83,8 +83,8 @@ impl Trial {
 
     /// Movement of a target as it would be seen from own ship, given from own
     /// ship's present place.
-    pub fn relative_path(&self, contact: &Contact, seconds: f64) -> [Vec2; 2] {
-        let after = contact.velocity - self.velocity();
+    pub fn relative_path(&self, contact: &Contact, own_velocity: Vec2, seconds: f64) -> [Vec2; 2] {
+        let after = contact.relative + own_velocity - self.velocity();
         self.legs(contact.relative, after, seconds)
             .map(|moved| contact.position + moved)
     }
@@ -111,7 +111,7 @@ mod tests {
         for seconds in [60.0, 400.0] {
             let target = contact.position + contact.velocity * seconds;
             let seen = target - trial.own_path(own, seconds)[1];
-            let path = trial.relative_path(&contact, seconds);
+            let path = trial.relative_path(&contact, own, seconds);
             assert!((path[1] - seen).length() < 1e-6, "after {seconds} s");
         }
     }

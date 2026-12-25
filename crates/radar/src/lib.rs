@@ -4,6 +4,7 @@
 //! power sent back by every reflector is worked out, receiver noise is added,
 //! and the result is stored in a picture indexed by true bearing and range.
 
+pub mod ais;
 pub mod alarms;
 mod clutter;
 mod contact;
@@ -16,9 +17,11 @@ pub mod tracker;
 pub mod trails;
 mod trial;
 pub mod view;
+mod watch;
 mod zones;
 
-pub use alarms::{Alarm, AlarmKind, Alarms, Limits};
+pub use ais::{AisReceiver, AisTarget};
+pub use alarms::{Alarm, AlarmKind, Alarms, Limits, TargetId};
 pub use contact::{BowCrossing, Contact};
 pub use scanner::{RANGE_BINS, SPOKES, Scanner, VIEW_RATIO};
 pub use settings::{AntiClutter, Band, Pulse, Settings};

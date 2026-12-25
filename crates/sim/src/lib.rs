@@ -6,6 +6,7 @@
 //! Conventions: `x` points east, `y` points north, headings turn clockwise
 //! from true north.
 
+pub mod ais;
 pub mod cpa;
 pub mod environment;
 pub mod geo;
