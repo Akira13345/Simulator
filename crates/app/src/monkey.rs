@@ -1,4 +1,4 @@
-//! Random use of the radar, to find crashes nobody thought of.
+//! Random use of the radar and of the outside view, to find crashes nobody thought of.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -31,7 +31,7 @@ impl Dice {
     }
 }
 
-const KEYS: [Key; 12] = [
+const KEYS: [Key; 10] = [
     Key::Enter,
     Key::Escape,
     Key::Backspace,
@@ -42,14 +42,19 @@ const KEYS: [Key; 12] = [
     Key::Space,
     Key::A,
     Key::X,
-    Key::R,
-    Key::R,
 ];
 
 fn play(seed: u64, steps: usize, log: &mut Vec<String>) {
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    // One game out of three looks outside. The keys mostly stay on one screen.
+    let (screen, own_keys) = if seed.is_multiple_of(3) {
+        (Screen::Outside, [Key::V, Key::J])
+    } else {
+        (Screen::Radar, [Key::R, Key::R])
+    };
+    let keys = [&KEYS[..], &own_keys].concat();
     let mut h = harness(Simulator {
-        screen: Screen::Radar,
+        screen,
         ..Simulator::default()
     });
     h.state_mut().radar.settings.transmitting = seed % 4 != 0;
@@ -92,7 +97,7 @@ fn play(seed: u64, steps: usize, log: &mut Vec<String>) {
                 let text = ["1", "9", "0", ".", ","][dice.below(5) as usize];
                 h.event(Event::Text(text.to_owned()));
             }
-            9 => h.key_press(KEYS[dice.below(KEYS.len() as u64) as usize]),
+            9 => h.key_press(keys[dice.below(keys.len() as u64) as usize]),
             10 => h.event(Event::MouseWheel {
                 unit: MouseWheelUnit::Point,
                 delta: vec2(0.0, dice.below(400) as f32 - 200.0),

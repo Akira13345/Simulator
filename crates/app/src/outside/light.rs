@@ -89,6 +89,13 @@ impl Light {
     }
 }
 
+/// How many times brighter a light must be than on a dark night to be seen
+/// against the sky.
+pub fn glare(altitude: f64) -> f64 {
+    let sky = f64::from(Light::at(altitude).horizon[1]);
+    (sky / 0.004).powf(1.2).max(1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

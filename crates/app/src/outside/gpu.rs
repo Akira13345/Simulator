@@ -59,6 +59,24 @@ pub struct Ship {
     pub wake: [f32; 4],
 }
 
+/// Mirrors `Lamp` in `ships.wgsl`, which explains each value.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Lamp {
+    pub at: [f32; 4],
+    pub colour: [f32; 4],
+}
+
+/// Everything drawn over the sea.
+#[derive(Clone, Debug, Default)]
+pub struct Fleet {
+    /// The vessels, then the day shapes.
+    pub solids: Vec<(Model, Ship)>,
+    /// Number of vessels at the start of `solids`: they leave a wake.
+    pub vessels: usize,
+    pub lamps: Vec<Lamp>,
+}
+
 /// All the models one after the other in a single buffer.
 struct Models {
     vertices: wgpu::Buffer,
@@ -103,7 +121,9 @@ struct Renderer {
     ship_bindings: wgpu::BindGroup,
     models: Models,
     /// The ships in sight, rewritten for each picture.
-    fleet: wgpu::Buffer,
+    solids: wgpu::Buffer,
+    lights: wgpu::RenderPipeline,
+    lamps: wgpu::Buffer,
     copy: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     canvas: Option<Canvas>,
@@ -268,7 +288,20 @@ pub fn install(state: &RenderState) {
             resource: scene.as_entire_binding(),
         }],
     });
-    let fleet = fleet_buffer(device, 64);
+    let per_lamp = wgpu::VertexBufferLayout {
+        array_stride: size_of::<Lamp>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+    };
+    let lights = in_depth(
+        "outside lights",
+        ["lamp_vertex", "lamp_fragment"],
+        &[Some(per_lamp)],
+        Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        false,
+    );
+    let solids = list_buffer::<Ship>(device, 64);
+    let lamps = list_buffer::<Lamp>(device, 256);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("outside copy"),
         mag_filter: wgpu::FilterMode::Linear,
@@ -283,21 +316,37 @@ pub fn install(state: &RenderState) {
         wakes,
         ship_bindings,
         models: Models::new(device),
-        fleet,
+        solids,
+        lights,
+        lamps,
         copy,
         sampler,
         canvas: None,
     });
 }
 
-/// Buffer with room for a number of ships.
-fn fleet_buffer(device: &wgpu::Device, ships: usize) -> wgpu::Buffer {
+/// Buffer with room for a number of elements.
+fn list_buffer<T>(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("outside fleet"),
-        size: (ships * size_of::<Ship>()) as u64,
+        label: Some("outside list"),
+        size: (count * size_of::<T>()) as u64,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
+}
+
+/// Copies a list to a buffer, enlarged when needed.
+fn write_list<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    buffer: &mut wgpu::Buffer,
+    list: &[T],
+) {
+    let bytes: &[u8] = bytemuck::cast_slice(list);
+    if bytes.len() as u64 > buffer.size() {
+        *buffer = list_buffer::<T>(device, list.len().next_power_of_two());
+    }
+    queue.write_buffer(buffer, 0, bytes);
 }
 
 impl Renderer {
@@ -355,7 +404,7 @@ pub fn picture_size(rect: Rect, pixels_per_point: f32) -> [u32; 2] {
 }
 
 /// Shape that draws the view.
-pub fn view(rect: Rect, scene: Scene, fleet: Vec<(Model, Ship)>) -> egui::Shape {
+pub fn view(rect: Rect, scene: Scene, fleet: Fleet) -> egui::Shape {
     let callback = View { rect, scene, fleet };
     egui::Shape::Callback(egui_wgpu::Callback::new_paint_callback(rect, callback))
 }
@@ -363,7 +412,7 @@ pub fn view(rect: Rect, scene: Scene, fleet: Vec<(Model, Ship)>) -> egui::Shape 
 struct View {
     rect: Rect,
     scene: Scene,
-    fleet: Vec<(Model, Ship)>,
+    fleet: Fleet,
 }
 
 impl CallbackTrait for View {
@@ -382,12 +431,10 @@ impl CallbackTrait for View {
         if renderer.canvas.as_ref().is_none_or(|c| c.size != size) {
             renderer.canvas = Some(renderer.canvas(device, size));
         }
-        let ships: Vec<Ship> = self.fleet.iter().map(|(_, ship)| *ship).collect();
-        let bytes: &[u8] = bytemuck::cast_slice(&ships);
-        if bytes.len() as u64 > renderer.fleet.size() {
-            renderer.fleet = fleet_buffer(device, ships.len().next_power_of_two());
-        }
-        queue.write_buffer(&renderer.fleet, 0, bytes);
+        let fleet = &self.fleet;
+        let solids: Vec<Ship> = fleet.solids.iter().map(|(_, ship)| *ship).collect();
+        write_list(device, queue, &mut renderer.solids, &solids);
+        write_list(device, queue, &mut renderer.lamps, &fleet.lamps);
         let Some(canvas) = &renderer.canvas else {
             return Vec::new();
         };
@@ -421,14 +468,19 @@ impl CallbackTrait for View {
         pass.set_bind_group(0, &renderer.ship_bindings, &[]);
         pass.set_pipeline(&renderer.ships);
         pass.set_vertex_buffer(0, renderer.models.vertices.slice(..));
-        pass.set_vertex_buffer(1, renderer.fleet.slice(..));
-        for (place, (model, _)) in (0..).zip(&self.fleet) {
+        pass.set_vertex_buffer(1, renderer.solids.slice(..));
+        for (place, (model, _)) in (0..).zip(&fleet.solids) {
             let corners = renderer.models.ranges[model.index()].clone();
             pass.draw(corners, place..place + 1);
         }
         pass.set_pipeline(&renderer.wakes);
-        pass.set_vertex_buffer(0, renderer.fleet.slice(..));
-        pass.draw(0..WAKE_CORNERS, 0..ships.len() as u32);
+        pass.set_vertex_buffer(0, renderer.solids.slice(..));
+        pass.draw(0..WAKE_CORNERS, 0..fleet.vessels as u32);
+        if !fleet.lamps.is_empty() {
+            pass.set_pipeline(&renderer.lights);
+            pass.set_vertex_buffer(0, renderer.lamps.slice(..));
+            pass.draw(0..6, 0..fleet.lamps.len() as u32);
+        }
         drop(pass);
         Vec::new()
     }

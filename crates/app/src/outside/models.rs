@@ -3,6 +3,7 @@
 //! Lengths are in metres. x points to starboard and y ahead from the middle
 //! of the ship, z up from the water.
 
+use sim::signals::ShapeKind;
 use sim::{ShipModel, VesselKind};
 
 use super::gpu::Vertex;
@@ -12,6 +13,7 @@ type Colour = [u8; 4];
 
 const PAINT: Colour = [0; 4];
 const UNDERWATER: Colour = [122, 44, 38, 255];
+const BLACK: Colour = [14, 14, 16, 255];
 const WHITE: Colour = [232, 232, 226, 255];
 const GLASS: Colour = [28, 36, 44, 255];
 const STEEL: Colour = [120, 124, 126, 255];
@@ -34,15 +36,16 @@ const CONTAINERS: [Colour; 7] = [
 const KEEL: f32 = -3.0;
 
 /// What can be drawn: each type of vessel, then own ship without the
-/// wheelhouse she is seen from.
+/// wheelhouse she is seen from, then the day shapes, one metre wide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Model {
     Vessel(VesselKind),
     Own(ShipModel),
+    Shape(ShapeKind),
 }
 
 impl Model {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 15] = [
         Self::Vessel(VesselKind::Container),
         Self::Vessel(VesselKind::Bulk),
         Self::Vessel(VesselKind::Tanker),
@@ -53,6 +56,11 @@ impl Model {
         Self::Own(ShipModel::Container),
         Self::Own(ShipModel::Bulk),
         Self::Own(ShipModel::Ferry),
+        Self::Shape(ShapeKind::Ball),
+        Self::Shape(ShapeKind::Diamond),
+        Self::Shape(ShapeKind::Cylinder),
+        Self::Shape(ShapeKind::ConeUp),
+        Self::Shape(ShapeKind::ConeDown),
     ];
 
     /// Rank in `ALL`.
@@ -67,6 +75,7 @@ impl Model {
             Self::Own(ShipModel::Container) => (VesselKind::Container, true),
             Self::Own(ShipModel::Bulk) => (VesselKind::Bulk, true),
             Self::Own(ShipModel::Ferry) => (VesselKind::Ferry, true),
+            Self::Shape(kind) => return day_shape(kind),
         };
         let mut shape = Shape::default();
         match kind {
@@ -209,6 +218,13 @@ impl Shape {
             let wide = beam / 2.0 * round(y, start) * (0.7 + 0.3 * stern);
             let low = beam / 2.0 * round(y, start - 0.1 * length) * stern;
             let top = height(y, forward);
+            // The raised bow carries on the slope of the sides.
+            let raised = (top - KEEL) / (deck[0] - KEEL);
+            let wide = if hull.forecastle > 0.0 {
+                (low + (wide - low) * raised).min(beam / 2.0)
+            } else {
+                wide
+            };
             let red = top * 0.12;
             [
                 [wide, y, top],
@@ -259,6 +275,42 @@ impl Shape {
     }
 }
 
+/// Shape turned around its vertical axis, from a list of radii and heights.
+fn day_shape(kind: ShapeKind) -> Vec<Vertex> {
+    let outline: &[[f32; 2]] = match kind {
+        ShapeKind::Ball => &[
+            [0.0, -0.5],
+            [0.35, -0.35],
+            [0.5, 0.0],
+            [0.35, 0.35],
+            [0.0, 0.5],
+        ],
+        ShapeKind::Diamond => &[[0.0, -1.0], [0.5, 0.0], [0.0, 1.0]],
+        ShapeKind::Cylinder => &[[0.0, -1.0], [0.5, -1.0], [0.5, 1.0], [0.0, 1.0]],
+        ShapeKind::ConeUp => &[[0.0, -0.5], [0.5, -0.5], [0.0, 0.5]],
+        ShapeKind::ConeDown => &[[0.0, -0.5], [0.5, 0.5], [0.0, 0.5]],
+    };
+    const SIDES: usize = 12;
+    let mut shape = Shape::default();
+    let around = |[radius, height]: [f32; 2], side: usize| {
+        let (sin, cos) = (std::f32::consts::TAU * side as f32 / SIDES as f32).sin_cos();
+        [radius * sin, radius * cos, height]
+    };
+    for pair in outline.windows(2) {
+        for side in 0..SIDES {
+            let [low, high] = [pair[0], pair[1]];
+            let corners = [
+                around(low, side),
+                around(low, side + 1),
+                around(high, side + 1),
+                around(high, side),
+            ];
+            shape.face(corners, BLACK);
+        }
+    }
+    shape.0
+}
+
 fn container(shape: &mut Shape, own: bool) {
     shape.hull(&Hull {
         length: 300.0,
@@ -274,6 +326,7 @@ fn container(shape: &mut Shape, own: bool) {
         shape.accommodation(32.0, 40.0, [-86.0, -72.0], [12.0, 48.0]);
         shape.mast(-80.0, [48.0, 57.0], 0.8);
     }
+    shape.both([19.5, 20.0], [-76.0, -74.0], [12.0, 22.4], WHITE);
     shape.centred(9.0, [-108.0, -97.0], [12.0, 42.0], PAINT);
     shape.centred(9.2, [-108.2, -96.8], [36.0, 39.0], WHITE);
 
@@ -314,6 +367,7 @@ fn bulk(shape: &mut Shape, own: bool) {
         shape.accommodation(26.0, 32.0, [-103.0, -90.0], [8.0, 33.0]);
         shape.mast(-97.0, [33.0, 41.0], 0.7);
     }
+    shape.both([15.2, 15.7], [-93.0, -91.0], [8.0, 17.4], WHITE);
     shape.centred(6.0, [-110.0, -104.5], [8.0, 30.0], PAINT);
     for hold in 0..7 {
         let front = 90.0 - 25.0 * hold as f32;
@@ -340,6 +394,7 @@ fn tanker(shape: &mut Shape) {
     shape.mast(116.0, [11.0, 24.0], 0.7);
     shape.accommodation(34.0, 44.0, [-108.0, -94.0], [8.0, 34.0]);
     shape.mast(-101.0, [34.0, 42.0], 0.7);
+    shape.both([21.2, 21.7], [-97.0, -95.0], [8.0, 17.4], WHITE);
     shape.centred(8.0, [-120.0, -111.0], [8.0, 31.0], PAINT);
     shape.centred(5.0, [-90.0, 100.0], [9.0, 10.6], RED_DECK);
     shape.centred(38.0, [-3.0, 3.0], [9.0, 10.8], RED_DECK);
@@ -373,8 +428,10 @@ fn ferry(shape: &mut Shape, own: bool) {
         shape.centred(20.0, [34.0, 46.0], [24.0, 30.5], WHITE);
         shape.centred(29.0, [41.0, 45.0], [25.5, 28.5], WHITE);
         shape.centred(29.2, [41.0, 46.1], [27.6, 29.4], GLASS);
-        shape.mast(38.0, [30.5, 40.0], 0.8);
+        shape.mast(38.0, [30.5, 34.0], 0.8);
     }
+    shape.both([10.5, 14.2], [39.0, 41.0], [20.6, 21.4], WHITE);
+    shape.mast(-10.0, [24.0, 40.0], 0.8);
     shape.mast(86.0, [14.0, 26.0], 0.4);
 }
 
@@ -441,6 +498,8 @@ fn tug(shape: &mut Shape) {
     shape.centred(5.8, [0.9, 7.1], [8.4, 9.8], GLASS);
     shape.mast(2.5, [10.4, 16.5], 0.35);
     shape.both([2.2, 3.6], [-3.0, -1.0], [7.0, 9.8], BUFF);
+    // Post of the stern and towing lights.
+    shape.mast(-15.7, [2.6, 5.8], 0.2);
     shape.centred(3.0, [-8.0, -5.5], [2.6, 4.2], STEEL);
 }
 
@@ -484,6 +543,21 @@ mod tests {
                 ahead > 0.0 && f64::from(v.position[2]) > bridge.height
             });
             assert!(!hidden, "{own:?}");
+        }
+    }
+
+    #[test]
+    fn lights_are_fixed_to_the_masts() {
+        for model in Model::ALL {
+            let Model::Vessel(kind) = model else { continue };
+            let rig = kind.rig();
+            let corners = model.build();
+            for light in std::iter::once(rig.fore).chain(rig.main).chain([rig.side]) {
+                let near = corners
+                    .iter()
+                    .any(|v| (0..3).all(|i| (f64::from(v.position[i]) - light[i]).abs() < 2.1));
+                assert!(near, "{kind:?}: nothing holds {light:?}");
+            }
         }
     }
 
