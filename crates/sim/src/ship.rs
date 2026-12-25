@@ -11,6 +11,7 @@
 
 use crate::autopilot::{Autopilot, Helm};
 use crate::environment::Environment;
+use crate::faults::Faults;
 use crate::geo::{KNOT, Vec2, wrap_tau};
 use crate::signals::OwnSignals;
 use crate::target::VesselKind;
@@ -241,6 +242,7 @@ pub struct OwnShip {
     pub pumps: [bool; 3],
     /// Fuel cut, whatever the telegraph says.
     pub emergency_stop: bool,
+    pub faults: Faults,
     pub signals: OwnSignals,
 
     position: Vec2,
@@ -277,6 +279,7 @@ impl OwnShip {
             autopilot: Autopilot::default(),
             pumps: [true, true, false],
             emergency_stop: false,
+            faults: Faults::default(),
             signals: OwnSignals::default(),
             position,
             heading: wrap_tau(heading),
@@ -330,6 +333,12 @@ impl OwnShip {
         self.ground_velocity
     }
 
+    /// Velocity through the water, side slip included.
+    pub fn water_velocity(&self) -> Vec2 {
+        let ahead = Vec2::from_bearing(self.heading, 1.0);
+        ahead * self.surge + Vec2::new(ahead.y, -ahead.x) * self.sway
+    }
+
     /// Velocity over the ground of a point of the keel, along the ship then to
     /// starboard. `ahead` is counted from the middle of the ship.
     pub fn velocity_at(&self, ahead: f64) -> [f64; 2] {
@@ -364,15 +373,25 @@ impl OwnShip {
         self.particulars.thruster_rate > 0.0
     }
 
+    /// Steering gear pumps that really run.
+    pub fn working_pumps(&self) -> [bool; 3] {
+        self.pumps.map(|on| on && !self.faults.steering)
+    }
+
+    /// Puts the ship somewhere else, as she is.
+    pub fn place(&mut self, position: Vec2) {
+        self.position = position;
+    }
+
     /// Moves the ship forward by `dt` seconds.
     pub fn step(&mut self, dt: f64, env: &Environment) {
         let ordered = self.ordered_rudder(dt).clamp(-MAX_RUDDER, MAX_RUDDER);
         let p = &self.particulars;
         let c = &self.coefficients;
-        let pumps = self.pumps.iter().filter(|&&runs| runs).count();
+        let pumps = self.working_pumps().iter().filter(|&&runs| runs).count();
         let strength = pumps.min(FULL_PUMPS) as f64 / FULL_PUMPS as f64;
         self.rudder = approach(self.rudder, ordered, p.rudder_rate * strength * dt);
-        let (revolutions, haste) = if self.emergency_stop {
+        let (revolutions, haste) = if self.emergency_stop || self.faults.engine {
             (0.0, FUEL_CUT)
         } else {
             (self.engine.revolutions(), 1.0)

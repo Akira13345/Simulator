@@ -89,6 +89,7 @@ fn refusal(reason: Refusal) -> &'static str {
         Refusal::TooClose => "TARGET TOO CLOSE",
         Refusal::TooFar => "TARGET TOO FAR",
         Refusal::TracksFull => "TRACKS FULL",
+        Refusal::Failure => "ARPA FAILURE",
     }
 }
 

@@ -4,7 +4,7 @@ use std::f64::consts::TAU;
 use std::ops::Range;
 
 use sim::geo::wrap_pi;
-use sim::{Vec2, World};
+use sim::{Faults, Vec2, World};
 
 use crate::ais::AisReceiver;
 use crate::alarms::{AlarmKind, Alarms, Limits};
@@ -54,6 +54,14 @@ const NEGLIGIBLE: f32 = 0.02;
 /// An echo this many times stronger than the noise and clutter around it is
 /// noticed by the tracker.
 const DETECTION: f64 = 4.0;
+/// How much noisier a receiver out of order is.
+const BAD_NOISE: f32 = 2.6;
+/// Pulses of another radar, in picture elements from one to the next, and how
+/// much further they come on each spoke.
+const FOREIGN_PULSES: u64 = 380;
+const FOREIGN_SHIFT: u64 = 13;
+/// Strength of these pulses against the noise.
+const FOREIGN_POWER: f32 = 400.0;
 /// Shortest range scale on which targets can be acquired, in nautical miles.
 const ACQUIRE_FROM: f64 = 0.25;
 
@@ -84,6 +92,8 @@ pub struct Scanner {
     angle: f64,
     /// Own ship's position according to the speed input.
     pub(crate) travelled: Vec2,
+    /// Equipment out of order.
+    faults: Faults,
     /// Exercise time of the picture.
     pub(crate) time: f64,
     fluctuation: Fluctuation,
@@ -114,6 +124,7 @@ impl Default for Scanner {
             dirty: vec![true; SPOKES],
             angle: 0.0,
             travelled: Vec2::ZERO,
+            faults: Faults::default(),
             // Forces a complete picture on the first update.
             time: f64::INFINITY,
             fluctuation,
@@ -123,6 +134,12 @@ impl Default for Scanner {
 }
 
 impl Scanner {
+    /// Forgets the picture and the targets, when another exercise is loaded.
+    /// The settings stay.
+    pub fn restart(&mut self) {
+        self.time = f64::INFINITY;
+    }
+
     /// Turns the antenna up to the present time of the exercise.
     ///
     /// A new range scale, band or pulse repaints everything at once. So does
@@ -131,6 +148,7 @@ impl Scanner {
     pub fn update(&mut self, world: &World) {
         let elapsed = world.time() - self.time;
         self.time = world.time();
+        self.faults = world.own.faults;
         self.follow_own_ship(world, elapsed);
         let previous = std::mem::replace(&mut self.applied, self.settings.clone());
         let retuned = previous.transmitting != self.settings.transmitting
@@ -149,6 +167,9 @@ impl Scanner {
             self.suspects.clear();
             self.trial.run(false);
             self.ais.sleep_all();
+        }
+        if self.faults.arpa {
+            self.tracker.cancel_all();
         }
         if elapsed < 0.0 {
             self.ais.clear();
@@ -214,6 +235,9 @@ impl Scanner {
         if !self.settings.transmitting || self.settings.range_scale() < ACQUIRE_FROM {
             return Err(Refusal::WrongScale);
         }
+        if self.faults.arpa || self.faults.radar_signal {
+            return Err(Refusal::Failure);
+        }
         let result = self
             .tracker
             .acquire(place, reach, self.time, self.travelled);
@@ -260,6 +284,9 @@ impl Scanner {
     /// Echoes that stand out from the noise and the clutter, whatever the
     /// settings of the display.
     fn detect(&self, world: &World, scan: u64, points: &[EchoPoint]) -> Vec<Plot> {
+        if self.faults.radar_signal {
+            return Vec::new();
+        }
         let beam = self.settings.band.beam_width();
         let pulse = self.settings.pulse();
         let bin = tracker::FARTHEST / RANGE_BINS as f64;
@@ -267,10 +294,11 @@ impl Scanner {
         let sparkle = |index: usize| self.fluctuation.get(sparkle_index(scan, index)).into();
         let gain = 10f64.powf((pulse.gain() - self.settings.tuning_loss(self.time)) / 10.0);
         let loss = 10f64.powf(-self.settings.tuning_loss(self.time) / 10.0);
+        let noise = f64::from(self.noise());
         let mut plots = tracker::plots(points, beam, sparkle);
         plots.retain(|plot| {
             let (around, passed) = clutter.at(plot.position, &self.spikes, scramble(scan));
-            plot.signal * gain * passed > DETECTION * (1.0 + around * loss)
+            plot.signal * gain * passed > DETECTION * (noise + around * loss)
         });
         plots
     }
@@ -364,6 +392,11 @@ impl Scanner {
 
     /// Computes consecutive spokes, the first of them numbered `first`.
     fn receive(&self, sweep: &Sweep, first: u64, video: &mut [u8]) {
+        if self.faults.radar_signal {
+            video.fill(0);
+            return;
+        }
+        let bad_noise = self.noise();
         let mut receiver = Receiver::new(&self.settings, self.bin_length(), RANGE_BINS);
         let mut power = [0f32; RANGE_BINS];
         let mut passed = [1f32; RANGE_BINS];
@@ -386,11 +419,25 @@ impl Scanner {
             let noise = self.fluctuation.run(scramble(!number), RANGE_BINS / GRAIN);
             for (grain, n) in power.chunks_mut(GRAIN).zip(noise) {
                 for p in grain {
-                    *p = *p * sweep.tuning + n;
+                    *p = *p * sweep.tuning + n * bad_noise;
+                }
+            }
+            if self.faults.interference {
+                let first = number * FOREIGN_SHIFT % FOREIGN_PULSES;
+                for p in power[first as usize..]
+                    .iter_mut()
+                    .step_by(FOREIGN_PULSES as usize)
+                {
+                    *p += FOREIGN_POWER;
                 }
             }
             receiver.process(&power, row);
         }
+    }
+
+    /// Noise of the receiver, one when it works.
+    fn noise(&self) -> f32 {
+        if self.faults.noise { BAD_NOISE } else { 1.0 }
     }
 
     fn add_echoes(
@@ -1050,5 +1097,44 @@ mod tests {
         assert!(scanner.ais.targets()[0].active);
         assert_eq!(scanner.tracker.tracks().len(), 1);
         assert_eq!(scanner.alarms.raised(), 1);
+    }
+
+    /// Part of the picture that is lit.
+    fn lit_part(scanner: &Scanner) -> f64 {
+        let lit = scanner.video.iter().filter(|&&v| v > 0).count();
+        lit as f64 / scanner.video.len() as f64
+    }
+
+    #[test]
+    fn faults_spoil_the_picture() {
+        let picture = |change: fn(&mut sim::Faults)| {
+            let mut w = world(vec![target(VesselKind::Tanker, 3.0, 2.0)]);
+            change(&mut w.own.faults);
+            let mut scanner = transmitting();
+            scanner.update(&w);
+            scanner
+        };
+        let good = lit_part(&picture(|_| {}));
+        let dead = picture(|f| f.radar_signal = true);
+        assert_eq!(lit_part(&dead), 0.0);
+        let noisy = lit_part(&picture(|f| f.noise = true));
+        assert!(noisy > good + 0.1, "{noisy} against {good}");
+        assert!(noisy < 0.6, "the echoes can still be guessed: {noisy}");
+        let dotted = lit_part(&picture(|f| f.interference = true));
+        assert!((0.001..0.02).contains(&(dotted - good)), "{dotted}");
+    }
+
+    #[test]
+    fn a_failed_arpa_loses_its_targets() {
+        let mut w = world(vec![target(VesselKind::Tanker, 3.0, 2.0)]);
+        let mut scanner = transmitting();
+        scanner.update(&w);
+        let place = Vec2::new(3.0 * NM, 2.0 * NM);
+        scanner.acquire(place, NM).expect("the tanker is there");
+        w.own.faults.arpa = true;
+        w.advance(0.1);
+        scanner.update(&w);
+        assert!(scanner.tracker.tracks().is_empty());
+        assert_eq!(scanner.acquire(place, NM), Err(Refusal::Failure));
     }
 }

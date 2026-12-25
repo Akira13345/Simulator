@@ -31,7 +31,7 @@ pub fn show(b: &mut Board, world: &mut World, roll: f64) {
 
     let own = &mut world.own;
     let twin = own.has_thruster();
-    let ready = !own.emergency_stop;
+    let ready = !own.emergency_stop && !own.faults.engine;
     b.lamp(pos2(808.0, 338.0), 7.0, Tone::Green, ready);
     b.lamp(pos2(956.0, 338.0), 7.0, Tone::Green, ready);
     let state = if ready { "Engine ready" } else { "Emerg. stop" };

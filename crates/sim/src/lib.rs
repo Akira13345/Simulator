@@ -8,9 +8,12 @@
 
 pub mod ais;
 pub mod autopilot;
+pub mod collision;
 pub mod compass;
+pub mod conduct;
 pub mod cpa;
 pub mod environment;
+pub mod faults;
 pub mod geo;
 pub mod manoeuvres;
 pub mod ship;
@@ -19,8 +22,11 @@ pub mod sun;
 pub mod target;
 pub mod world;
 
+pub use collision::Collision;
+pub use conduct::Conduct;
 pub use cpa::Approach;
 pub use environment::{Environment, Shower};
+pub use faults::Faults;
 pub use geo::Vec2;
 pub use ship::{EngineOrder, OwnShip, ShipModel, SteeringMode};
 pub use signals::{Condition, Lamp, OwnSignals};
