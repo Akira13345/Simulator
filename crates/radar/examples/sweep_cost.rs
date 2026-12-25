@@ -5,6 +5,7 @@
 use std::time::Instant;
 
 use radar::Scanner;
+use sim::ais::Identity;
 use sim::geo::{KNOT, LatLon, LocalFrame, NM};
 use sim::{EngineOrder, OwnShip, Plan, ShipModel, Shower, Target, Vec2, VesselKind, World};
 
@@ -22,10 +23,11 @@ fn main() {
     let mut world = World::new(frame, own);
     world.environment.wind_speed = 25.0 * KNOT;
     world.targets = (0..40)
-        .map(|i| {
+        .map(|i: u32| {
             let place = Vec2::from_bearing(f64::from(i) * 0.7, (1.0 + f64::from(i) * 0.25) * NM);
             let plan = Plan::Heading(f64::from(i));
             Target::new("T", VesselKind::Container, place, plan, 10.0 * KNOT)
+                .with_ais(Identity::imaginary(i))
         })
         .collect();
     world.showers = vec![Shower {
@@ -51,6 +53,16 @@ fn main() {
         "whole picture: median {:.1} ms, 95 % under {:.1} ms",
         whole[50], whole[95]
     );
+
+    let places: Vec<Vec2> = world.targets.iter().map(Target::position).collect();
+    let acquired = places
+        .iter()
+        .filter(|&&place| scanner.acquire(place, 300.0).is_ok())
+        .count();
+    for zone in &mut scanner.zones {
+        zone.on = true;
+    }
+    println!("targets followed: {acquired}");
 
     let (mut worst, start, seconds) = (0.0f64, Instant::now(), 60.0);
     while world.time() < seconds {
