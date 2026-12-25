@@ -265,6 +265,8 @@ pub enum Refusal {
     TooClose,
     TooFar,
     TracksFull,
+    /// The equipment has failed.
+    Failure,
 }
 
 /// The turn of the antenna being plotted.

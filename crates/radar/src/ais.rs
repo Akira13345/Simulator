@@ -174,8 +174,13 @@ impl AisReceiver {
     pub(crate) fn update(&mut self, world: &World) {
         let time = world.time();
         let own = &world.own;
+        let heard = if own.faults.ais {
+            &[][..]
+        } else {
+            &world.targets
+        };
         let own_height = own.particulars().antenna_height;
-        for target in &world.targets {
+        for target in heard {
             let Some(identity) = &target.ais else {
                 continue;
             };

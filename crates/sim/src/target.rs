@@ -4,6 +4,8 @@
 use std::collections::VecDeque;
 
 use crate::ais::Identity;
+use crate::collision::Hull;
+use crate::conduct::{self, Conduct, Seen};
 use crate::environment::Environment;
 use crate::geo::{NM, Vec2, wrap_pi, wrap_tau};
 use crate::signals::Condition;
@@ -28,6 +30,16 @@ pub enum VesselKind {
 }
 
 impl VesselKind {
+    pub const ALL: [Self; 7] = [
+        Self::Container,
+        Self::Bulk,
+        Self::Tanker,
+        Self::Ferry,
+        Self::Fishing,
+        Self::Sailing,
+        Self::Tug,
+    ];
+
     /// Length and beam in metres.
     pub fn dimensions(self) -> (f64, f64) {
         match self {
@@ -74,6 +86,13 @@ pub struct Target {
     pub ordered_speed: f64,
     /// What its transponder says; `None` without a transponder.
     pub ais: Option<Identity>,
+    pub conduct: Conduct,
+    /// Heading steered to keep clear of another ship, instead of the plan.
+    avoiding: Option<f64>,
+    /// Closest she has been to own ship: distance and time.
+    pub(crate) closest: Option<(f64, f64)>,
+    /// Positions already passed.
+    pub(crate) track: Vec<Vec2>,
     condition: Condition,
     position: Vec2,
     heading: f64,
@@ -104,6 +123,10 @@ impl Target {
             plan,
             ordered_speed: speed,
             ais: None,
+            conduct: Conduct::default(),
+            avoiding: None,
+            closest: None,
+            track: Vec::new(),
             condition: Condition::usual(kind),
             position,
             heading: wrap_tau(heading),
@@ -118,6 +141,95 @@ impl Target {
         identity.status = self.condition.nav_status();
         self.ais = Some(identity);
         self
+    }
+
+    pub fn with_conduct(mut self, conduct: Conduct) -> Self {
+        self.conduct = conduct;
+        self
+    }
+
+    /// Whether she left her plan to keep clear of another ship.
+    pub fn is_avoiding(&self) -> bool {
+        self.avoiding.is_some()
+    }
+
+    /// Closest she has been to own ship: distance and time.
+    pub fn closest(&self) -> Option<(f64, f64)> {
+        self.closest
+    }
+
+    /// Positions passed since the start, at regular intervals.
+    pub fn track(&self) -> &[Vec2] {
+        &self.track
+    }
+
+    pub fn hull(&self) -> Hull {
+        let (length, beam) = self.kind.dimensions();
+        Hull {
+            position: self.position,
+            heading: self.heading,
+            length,
+            beam,
+        }
+    }
+
+    /// Puts the target somewhere else. Her route does not move.
+    pub fn place(&mut self, position: Vec2) {
+        self.position = position;
+        self.track.clear();
+        self.closest = None;
+    }
+
+    /// Carries out the orders at once: only makes sense before the start.
+    pub fn settle(&mut self) {
+        self.avoiding = None;
+        let is_fixed = self.condition.is_fixed();
+        self.speed = if is_fixed { 0.0 } else { self.ordered_speed };
+        self.turn_rate = 0.0;
+        self.heading = match &self.plan {
+            Plan::Heading(heading) => wrap_tau(*heading),
+            Plan::Route(points) => points
+                .front()
+                .map_or(self.heading, |&point| (point - self.position).bearing()),
+        };
+        self.ground_velocity = Vec2::from_bearing(self.heading, self.speed);
+    }
+
+    /// Heading that leads to `position`, which moves at `velocity` through the
+    /// water, with the speed ordered. None if the target is too slow.
+    pub fn collision_heading(&self, position: Vec2, velocity: Vec2) -> Option<f64> {
+        let line = (position - self.position).bearing();
+        let along = Vec2::from_bearing(line, 1.0);
+        let across = velocity.dot(Vec2::new(along.y, -along.x));
+        if across.abs() >= self.ordered_speed {
+            return None;
+        }
+        let lead = (across / self.ordered_speed).asin();
+        let closes = self.ordered_speed * lead.cos() > velocity.dot(along);
+        closes.then(|| wrap_tau(line + lead))
+    }
+
+    /// How the other ships see her.
+    pub(crate) fn seen(&self) -> Seen {
+        Seen {
+            position: self.position,
+            velocity: self.ground_velocity,
+            heading: self.heading,
+            condition: self.condition,
+        }
+    }
+
+    /// Looks at the other ships and decides whether to leave the plan.
+    pub(crate) fn look_out(&mut self, others: &[Seen], env: &Environment) {
+        let chosen = match self.conduct {
+            Conduct::Passive => None,
+            Conduct::Rules => {
+                let planned = self.planned_heading(env);
+                let (me, speed) = (self.seen(), self.ordered_speed);
+                conduct::avoid(&me, planned, speed, self.avoiding, others, env)
+            }
+        };
+        self.avoiding = chosen;
     }
 
     /// What the target is doing, shown by her lights and shapes.
@@ -166,7 +278,8 @@ impl Target {
         if self.condition.is_fixed() {
             return;
         }
-        let ordered = self.ordered_heading(env);
+        let planned = self.planned_heading(env);
+        let ordered = self.avoiding.unwrap_or(planned);
         let radius = TURN_RADIUS * self.kind.dimensions().0;
         let turn = self.speed.abs() / radius * dt;
         let error = wrap_pi(ordered - self.heading);
@@ -181,7 +294,8 @@ impl Target {
         self.position += self.ground_velocity * dt;
     }
 
-    fn ordered_heading(&mut self, env: &Environment) -> f64 {
+    fn planned_heading(&mut self, env: &Environment) -> f64 {
+        let left_plan = self.avoiding.is_some();
         let points = match &mut self.plan {
             Plan::Heading(heading) => return *heading,
             Plan::Route(points) => points,
@@ -194,7 +308,11 @@ impl Target {
                 radius * (change.abs() / 2.0).tan().min(2.0)
             });
             let to_point = point - self.position;
-            if to_point.length() > lead.max(WAYPOINT_RADIUS) {
+            // A point passed at a distance during a manoeuvre is behind.
+            let next = points.get(1).copied().unwrap_or(point);
+            let leg = next - point;
+            let is_passed = left_plan && leg.dot(to_point) < 0.0;
+            if !is_passed && to_point.length() > lead.max(WAYPOINT_RADIUS) {
                 return heading_made_good(to_point.bearing(), self.speed, env.current());
             }
             points.pop_front();

@@ -14,10 +14,11 @@ enum Cause {
     SteeringSlow,
     SteeringLost,
     EmergencyStop,
+    EngineFailure,
     Distance,
 }
 
-const CAUSES: [(&str, &str, Cause); 5] = [
+const CAUSES: [(&str, &str, Cause); 6] = [
     (
         "Off course",
         "L'écart de cap dépasse la limite du pilote automatique",
@@ -37,6 +38,11 @@ const CAUSES: [(&str, &str, Cause); 5] = [
         "Emergency stop",
         "Le combustible de la machine est coupé",
         Cause::EmergencyStop,
+    ),
+    (
+        "Engine failure",
+        "La machine est en panne et ne peut pas repartir",
+        Cause::EngineFailure,
     ),
     (
         "Distance run",
@@ -65,7 +71,7 @@ pub struct Alarms {
 impl Alarms {
     pub fn watch(&mut self, world: &World, log: &Log) {
         let own = &world.own;
-        let pumps = own.pumps.iter().filter(|&&runs| runs).count();
+        let pumps = own.working_pumps().iter().filter(|&&runs| runs).count();
         let mut is_new = false;
         for ((_, _, cause), (active, acknowledged)) in CAUSES.iter().zip(&mut self.causes) {
             let now = match cause {
@@ -73,6 +79,7 @@ impl Alarms {
                 Cause::SteeringSlow => pumps == 1,
                 Cause::SteeringLost => pumps == 0,
                 Cause::EmergencyStop => own.emergency_stop,
+                Cause::EngineFailure => own.faults.engine,
                 Cause::Distance => log.is_arrived(world),
             };
             is_new |= now && !*active;

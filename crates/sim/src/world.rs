@@ -1,10 +1,12 @@
 //! The exercise being played, advanced with a fixed time step.
 
+use crate::collision::{Collision, Hull};
+use crate::conduct::Seen;
 use crate::cpa::Approach;
 use crate::environment::{Environment, Shower};
-use crate::geo::LocalFrame;
+use crate::geo::{LocalFrame, Vec2};
 use crate::ship::OwnShip;
-use crate::signals;
+use crate::signals::{self, Condition};
 use crate::sun::{DAY, Sun};
 use crate::target::Target;
 
@@ -12,6 +14,10 @@ use crate::target::Target;
 pub const STEP: f64 = 0.1;
 /// Most steps run in one call, so that a long freeze does not snowball.
 const MAX_STEPS: u32 = 200;
+/// Steps between two looks around by the officers of the other ships.
+const LOOK_EVERY: u64 = 50;
+/// Steps between two points of the tracks.
+const TRACK_EVERY: u64 = 300;
 
 /// Everything that moves, and the conditions it moves in.
 #[derive(Debug, Clone)]
@@ -25,6 +31,10 @@ pub struct World {
     pub day: f64,
     /// Time at the start, in seconds after midnight UTC.
     pub start_time: f64,
+    /// First time own ship touched another one.
+    collision: Option<Collision>,
+    /// Positions passed by own ship.
+    own_track: Vec<Vec2>,
     /// Steps already run; counting them keeps the clock free of rounding drift.
     steps: u64,
     /// Time received but not yet simulated.
@@ -41,6 +51,8 @@ impl World {
             showers: Vec::new(),
             day: 100.0,
             start_time: 10.0 * 3600.0,
+            collision: None,
+            own_track: Vec::new(),
             steps: 0,
             pending: 0.0,
         }
@@ -86,7 +98,26 @@ impl World {
         }
     }
 
+    /// First collision of own ship since the start.
+    pub fn collision(&self) -> Option<&Collision> {
+        self.collision.as_ref()
+    }
+
+    /// Positions passed by own ship, at regular intervals.
+    pub fn own_track(&self) -> &[Vec2] {
+        &self.own_track
+    }
+
     fn step(&mut self) {
+        if self.steps.is_multiple_of(LOOK_EVERY) {
+            self.look_out();
+        }
+        if self.steps.is_multiple_of(TRACK_EVERY) {
+            self.own_track.push(self.own.position());
+            for target in &mut self.targets {
+                target.track.push(target.position());
+            }
+        }
         self.own.step(STEP, &self.environment);
         for target in &mut self.targets {
             target.step(STEP, &self.environment);
@@ -95,6 +126,49 @@ impl World {
             shower.position += self.environment.wind() * STEP;
         }
         self.steps += 1;
+        self.watch_distances();
+    }
+
+    /// Lets each target decide what to do about the others.
+    fn look_out(&mut self) {
+        let own = Seen {
+            position: self.own.position(),
+            velocity: self.own.velocity(),
+            heading: self.own.heading(),
+            condition: Condition::UnderWay,
+        };
+        let mut ships: Vec<Seen> = self.targets.iter().map(Target::seen).collect();
+        for (i, target) in self.targets.iter_mut().enumerate() {
+            // Own ship takes the place of the one who looks.
+            let me = std::mem::replace(&mut ships[i], own);
+            target.look_out(&ships, &self.environment);
+            ships[i] = me;
+        }
+    }
+
+    fn watch_distances(&mut self) {
+        let time = self.time();
+        let p = self.own.particulars();
+        let hull = Hull {
+            position: self.own.position(),
+            heading: self.own.heading(),
+            length: p.length,
+            beam: p.beam,
+        };
+        for target in &mut self.targets {
+            let range = (target.position() - hull.position).length();
+            if target.closest.is_none_or(|(closest, _)| range < closest) {
+                target.closest = Some((range, time));
+            }
+            let other = target.hull();
+            if self.collision.is_none()
+                && range < hull.length + other.length
+                && hull.touches(&other)
+            {
+                let name = target.name.clone();
+                self.collision = Some(Collision { name, time });
+            }
+        }
     }
 
     /// True closest approach between own ship and a target.
@@ -183,5 +257,86 @@ mod tests {
         }
         assert!((when - predicted.tcpa).abs() < 3.0);
         assert!(closest < 20.0, "{closest}");
+    }
+
+    /// Plays until everything is over, without touching the controls.
+    fn play(w: &mut World, minutes: f64) {
+        while w.time() < minutes * 60.0 {
+            w.advance(10.0);
+        }
+    }
+
+    fn closest(w: &World, target: usize) -> f64 {
+        w.targets[target].closest().unwrap().0 / NM
+    }
+
+    #[test]
+    fn a_passive_target_ends_in_a_collision() {
+        let mut w = world();
+        play(&mut w, 20.0);
+        let collision = w.collision().expect("the ships meet");
+        assert_eq!(collision.name, "A");
+        let expected = 6.0 / (12.0 + w.own.velocity().length() / KNOT) * 3600.0;
+        assert!((collision.time - expected).abs() < 60.0);
+    }
+
+    #[test]
+    fn a_target_following_the_rules_keeps_clear() {
+        use crate::conduct::Conduct;
+        let mut w = world();
+        w.targets[0].conduct = Conduct::Rules;
+        w.advance(20.0);
+        assert!(!w.targets[0].is_avoiding(), "too early");
+        play(&mut w, 40.0);
+        assert!(closest(&w, 0) > 0.7, "{}", closest(&w, 0));
+        assert!(!w.targets[0].is_avoiding(), "back to the plan");
+        let heading = w.targets[0].heading().to_degrees();
+        assert!((heading - 180.0).abs() < 1.0, "{heading}");
+        assert_eq!(w.collision(), None);
+    }
+
+    #[test]
+    fn targets_avoid_each_other() {
+        use crate::conduct::Conduct;
+        let mut w = world();
+        let power = |east: f64, north: f64, heading: f64| {
+            let place = Vec2::new(east * NM, north * NM);
+            let plan = Plan::Heading(heading.to_radians());
+            Target::new("T", VesselKind::Bulk, place, plan, 12.0 * KNOT)
+                .with_conduct(Conduct::Rules)
+        };
+        // Far from own ship, on courses that cross.
+        w.targets = vec![power(20.0, 0.0, 0.0), power(23.0, 3.0, 270.0)];
+        let mut nearest = f64::INFINITY;
+        while w.time() < 2400.0 {
+            w.advance(5.0);
+            let between = w.targets[0].position() - w.targets[1].position();
+            nearest = nearest.min(between.length() / NM);
+        }
+        assert!(nearest > 0.7, "{nearest}");
+    }
+
+    #[test]
+    fn the_collision_heading_leads_to_own_ship() {
+        let mut w = world();
+        w.environment.current_drift = 2.0 * KNOT;
+        w.targets[0].place(Vec2::new(4.0 * NM, 3.0 * NM));
+        let own = &w.own;
+        let heading = w.targets[0].collision_heading(own.position(), own.water_velocity());
+        w.targets[0].plan = Plan::Heading(heading.expect("she is fast enough"));
+        w.targets[0].settle();
+        play(&mut w, 25.0);
+        assert!(closest(&w, 0) < 0.2, "{}", closest(&w, 0));
+    }
+
+    #[test]
+    fn faults_stop_the_engine_and_the_rudder() {
+        let mut w = world();
+        w.own.faults.engine = true;
+        w.own.faults.steering = true;
+        w.own.steering = SteeringMode::Manual { rudder: 0.3 };
+        play(&mut w, 5.0);
+        assert_eq!(w.own.rudder(), 0.0);
+        assert_eq!(w.own.rpm(), 0.0);
     }
 }

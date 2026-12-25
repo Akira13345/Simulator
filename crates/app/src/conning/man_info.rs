@@ -100,7 +100,12 @@ pub fn show(b: &mut Board, world: &mut World, camera: &mut Camera, is_magnetic: 
     b.caption(pos2(369.0, 566.0), "Steering gear pumps");
     for (i, label) in ["Pump 1", "Pump 2", "Standby"].into_iter().enumerate() {
         let left = 222.0 + 102.0 * i as f32;
-        b.lamp(pos2(left + 45.0, 586.0), 7.0, Tone::Green, own.pumps[i]);
+        b.lamp(
+            pos2(left + 45.0, 586.0),
+            7.0,
+            Tone::Green,
+            own.working_pumps()[i],
+        );
         let r = area(left, 598.0, left + 90.0, 624.0);
         let help = "Deux pompes donnent la vitesse normale du safran, une seule la moitié";
         if b.button(label, help, r, (label, Tone::Orange, own.pumps[i])) {
