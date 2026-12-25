@@ -80,6 +80,7 @@ impl Pulse {
 /// Everything the operator can set that changes the picture itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
+    /// Off in standby, which is how a radar always starts.
     pub transmitting: bool,
     pub band: Band,
     /// Position in [`RANGE_SCALES`].
@@ -92,7 +93,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            transmitting: true,
+            transmitting: false,
             band: Band::X,
             range: 6,
             pulse: Pulse::Medium,

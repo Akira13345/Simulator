@@ -239,6 +239,12 @@ mod tests {
         world
     }
 
+    fn transmitting() -> Scanner {
+        let mut scanner = Scanner::default();
+        scanner.settings.transmitting = true;
+        scanner
+    }
+
     fn target(kind: VesselKind, east: f64, north: f64) -> Target {
         let position = Vec2::new(east * NM, north * NM);
         Target::new("T", kind, position, Plan::Heading(0.0), 0.0)
@@ -268,7 +274,7 @@ mod tests {
     #[test]
     fn target_is_painted_at_its_bearing_and_range() {
         let w = world(vec![target(VesselKind::Tanker, 3.0, 2.0)]);
-        let mut scanner = Scanner::default();
+        let mut scanner = transmitting();
         scanner.update(&w);
         assert!(seen(&scanner, 3.0, 2.0) > 200);
         assert!(seen(&scanner, -3.0, 2.0) < 100, "nothing on the other side");
@@ -278,7 +284,7 @@ mod tests {
     fn s_band_paints_wider_echoes() {
         let w = world(vec![target(VesselKind::Tanker, 0.0, 5.0)]);
         let width = |band| {
-            let mut scanner = Scanner::default();
+            let mut scanner = transmitting();
             scanner.settings.band = band;
             scanner.update(&w);
             painted_width(&scanner, 5.0)
@@ -292,7 +298,7 @@ mod tests {
     fn long_pulse_reaches_further() {
         let far = world(vec![target(VesselKind::Tug, 0.0, 12.0)]);
         let level = |pulse| {
-            let mut scanner = Scanner::default();
+            let mut scanner = transmitting();
             scanner.settings.set_range_index(7);
             scanner.settings.set_pulse(pulse);
             scanner.update(&far);
@@ -307,7 +313,7 @@ mod tests {
         // small yacht here has a poorer echo, so it must at least be lost
         // well before a tug.
         let visible = |kind, miles: f64| {
-            let mut scanner = Scanner::default();
+            let mut scanner = transmitting();
             scanner.settings.set_range_index(7);
             scanner.update(&world(vec![target(kind, 0.0, miles)]));
             seen(&scanner, 0.0, miles) > 60
@@ -322,7 +328,7 @@ mod tests {
     #[test]
     fn antenna_paints_the_picture_as_it_turns() {
         let mut w = world(vec![]);
-        let mut scanner = Scanner::default();
+        let mut scanner = transmitting();
         scanner.update(&w);
         assert_eq!(scanner.take_dirty(), vec![0..SPOKES]);
         assert!(scanner.take_dirty().is_empty());
@@ -336,7 +342,7 @@ mod tests {
     #[test]
     fn standby_clears_the_picture() {
         let w = world(vec![target(VesselKind::Tanker, 3.0, 2.0)]);
-        let mut scanner = Scanner::default();
+        let mut scanner = transmitting();
         scanner.update(&w);
         scanner.settings.transmitting = false;
         scanner.update(&w);
@@ -347,7 +353,7 @@ mod tests {
     fn settings_apply_at_once_when_paused() {
         let w = world(vec![]);
         let lit = |s: &Scanner| s.video.iter().filter(|&&v| v > 0).count();
-        let mut scanner = Scanner::default();
+        let mut scanner = transmitting();
         scanner.update(&w);
         let before = lit(&scanner);
         scanner.settings.gain = 0.6;
