@@ -10,7 +10,9 @@ mod video;
 
 use eframe::egui::{Align2, CentralPanel, Color32, Frame, Rect, Ui, pos2, vec2};
 use radar::settings::RANGE_SCALES;
-use radar::{Band, Motion, Presentation, Pulse, Scanner, SpeedSource, TrailLength, Trails};
+use radar::{
+    AntiClutter, Band, Motion, Presentation, Pulse, Scanner, SpeedSource, TrailLength, Trails,
+};
 use sim::geo::{KNOT, NM, wrap_tau};
 use sim::{Vec2, World};
 
@@ -134,7 +136,7 @@ impl RadarScreen {
         };
         self.picture(c, &chart, world, radar);
         self.transceiver_fields(c, radar);
-        self.receiver_fields(c, radar);
+        self.receiver_fields(c, world.time(), radar);
         self.navigation_fields(c, world, radar);
         if transmitting {
             self.off_centre(c, &chart, world, radar);
@@ -196,13 +198,16 @@ impl RadarScreen {
     fn adjust(&mut self, value: Value, change: Change, radar: &mut Scanner) {
         match change {
             Change::Level(level) => match value {
-                Value::Gain => radar.settings.gain = f64::from(level),
+                Value::Gain => radar.settings.set_gain(f64::from(level)),
+                Value::Rain => radar.settings.rain = f64::from(level),
+                Value::Sea => radar.settings.sea = f64::from(level),
                 Value::Brilliance(part) => *self.brilliance.part(part) = level,
                 _ => {}
             },
             Change::Shift(shift) => {
                 let step = match value {
                     Value::ManualSpeed => 0.1,
+                    Value::Tuning => 0.002,
                     _ => return,
                 };
                 let number = self.number(value, radar) + f64::from(shift) * step;
@@ -217,7 +222,8 @@ impl RadarScreen {
             Value::ManualSpeed => radar.speed.manual / KNOT,
             Value::Set => radar.speed.set.unwrap_or(0.0).to_degrees(),
             Value::Drift => radar.speed.drift.unwrap_or(0.0) / KNOT,
-            Value::Gain | Value::Brilliance(_) => 0.0,
+            Value::Tuning => radar.settings.tuning,
+            Value::Gain | Value::Rain | Value::Sea | Value::Brilliance(_) => 0.0,
         }
     }
 
@@ -226,7 +232,8 @@ impl RadarScreen {
             Value::ManualSpeed => radar.speed.manual = number.clamp(0.0, 75.0) * KNOT,
             Value::Set => radar.speed.set = Some(wrap_tau(number.to_radians())),
             Value::Drift => radar.speed.drift = Some(number.clamp(0.0, 20.0) * KNOT),
-            Value::Gain | Value::Brilliance(_) => {}
+            Value::Tuning => radar.settings.tuning = number.clamp(0.0, 1.0),
+            Value::Gain | Value::Rain | Value::Sea | Value::Brilliance(_) => {}
         }
     }
 
@@ -457,7 +464,7 @@ impl RadarScreen {
     }
 
     /// Bottom left: heading line and receiver controls.
-    fn receiver_fields(&mut self, c: &mut Canvas, radar: &mut Scanner) {
+    fn receiver_fields(&mut self, c: &mut Canvas, time: f64, radar: &mut Scanner) {
         if !radar.settings.transmitting {
             self.synthetics_hidden = false;
             let transmit = area(6.0, 975.0, 192.0, 1011.0);
@@ -472,8 +479,53 @@ impl RadarScreen {
         let r = area(6.0, 824.0, 63.0, 860.0);
         self.synthetics_hidden = c.key("HL", r, "HL", 25.0, Keys::Left).held;
 
-        let gain = radar.settings.gain as f32;
+        let settings = &mut radar.settings;
+        let enhanced = if settings.is_enhanced() {
+            "ENH ON"
+        } else {
+            "ENH OFF"
+        };
+        let r = area(6.0, 912.0, 136.0, 947.0);
+        if c.key("ENH", r, enhanced, 25.0, Keys::Left).left {
+            settings.toggle_enhanced();
+        }
+        let gain = settings.gain() as f32;
         self.control_bar(c, "GAIN", area(6.0, 955.0, 158.0, 990.0), Value::Gain, gain);
+
+        let rain = area(6.0, 999.0, 158.0, 1034.0);
+        let sea = area(6.0, 1035.0, 158.0, 1070.0);
+        let automatic = settings.anti_clutter == AntiClutter::Automatic;
+        if automatic {
+            c.label(rain, "RAIN", 25.0);
+            c.label(sea, "SEA", 25.0);
+        } else {
+            self.control_bar(c, "RAIN", rain, Value::Rain, settings.rain as f32);
+            self.control_bar(c, "SEA", sea, Value::Sea, settings.sea as f32);
+        }
+        let mode = if automatic { "AUTO" } else { "MAN" };
+        let r = area(158.0, 999.0, 245.0, 1070.0);
+        if c.key("ANTI-CLUTTER", r, mode, 29.0, Keys::Left).left {
+            settings.anti_clutter = if automatic {
+                AntiClutter::Manual
+            } else {
+                AntiClutter::Automatic
+            };
+        }
+
+        // This bar shows how well the receiver is tuned, not the control.
+        let tune = area(6.0, 1077.0, 158.0, 1112.0);
+        let level = settings.tuning_level(time) as f32;
+        if settings.afc {
+            c.bar(tune, level, false);
+            c.label(tune, "TUNE", 25.0);
+        } else {
+            self.control_bar(c, "TUNE", tune, Value::Tuning, level);
+        }
+        let mode = if settings.afc { "AFC" } else { "MAN" };
+        let r = area(158.0, 1077.0, 245.0, 1112.0);
+        if c.key("TUNING", r, mode, 25.0, Keys::Left).left {
+            settings.afc = !settings.afc;
+        }
     }
 
     /// Bar set by clicking it, moving the mouse, then clicking again.
@@ -485,7 +537,8 @@ impl RadarScreen {
             c.frame(r, c.palette.highlight);
         }
         if clicks.left {
-            self.hold.adjust(value, Some(r), c);
+            let bar = (value != Value::Tuning).then_some(r);
+            self.hold.adjust(value, bar, c);
         }
     }
 
@@ -935,7 +988,7 @@ fn value_title(value: Value) -> &'static str {
         Value::ManualSpeed => "SPEED",
         Value::Set => "SET",
         Value::Drift => "DRIFT",
-        Value::Gain | Value::Brilliance(_) => "",
+        Value::Gain | Value::Rain | Value::Sea | Value::Tuning | Value::Brilliance(_) => "",
     }
 }
 

@@ -29,6 +29,9 @@ pub enum Menu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Value {
     Gain,
+    Rain,
+    Sea,
+    Tuning,
     Brilliance(Part),
     ManualSpeed,
     Set,

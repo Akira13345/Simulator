@@ -1,7 +1,7 @@
 //! The exercise being played, advanced with a fixed time step.
 
 use crate::cpa::Approach;
-use crate::environment::Environment;
+use crate::environment::{Environment, Shower};
 use crate::geo::LocalFrame;
 use crate::ship::OwnShip;
 use crate::target::Target;
@@ -18,6 +18,7 @@ pub struct World {
     pub environment: Environment,
     pub own: OwnShip,
     pub targets: Vec<Target>,
+    pub showers: Vec<Shower>,
     /// Steps already run; counting them keeps the clock free of rounding drift.
     steps: u64,
     /// Time received but not yet simulated.
@@ -31,6 +32,7 @@ impl World {
             environment: Environment::default(),
             own,
             targets: Vec::new(),
+            showers: Vec::new(),
             steps: 0,
             pending: 0.0,
         }
@@ -64,6 +66,9 @@ impl World {
         self.own.step(STEP, &self.environment);
         for target in &mut self.targets {
             target.step(STEP, &self.environment);
+        }
+        for shower in &mut self.showers {
+            shower.position += self.environment.wind() * STEP;
         }
         self.steps += 1;
     }
