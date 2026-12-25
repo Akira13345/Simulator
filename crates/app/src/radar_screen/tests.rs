@@ -1,11 +1,12 @@
+use eframe::egui::{Event, Key, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use radar::{Band, Presentation, Pulse};
 use sim::Vec2;
-use sim::geo::KNOT;
+use sim::geo::{KNOT, NM};
 
 use super::theme::{Level, Part};
-use super::{Page, RadarScreen};
+use super::{Page, RadarScreen, video};
 use crate::simulator::{Screen, Simulator};
 use crate::testing::{harness, screenshot};
 
@@ -222,10 +223,10 @@ fn own_ship_is_dragged_then_centred() {
     h.drag_at(start);
     h.run();
     for step in 1..=5 {
-        h.hover_at(start + eframe::egui::vec2(0.0, 20.0 * step as f32));
+        h.hover_at(start + vec2(0.0, 20.0 * step as f32));
         h.run();
     }
-    h.drop_at(start + eframe::egui::vec2(0.0, 100.0));
+    h.drop_at(start + vec2(0.0, 100.0));
     h.run();
     screenshot(&mut h, "off_centre");
     let own = h.state().radar.view.own();
@@ -249,8 +250,8 @@ fn set_and_drift_are_typed_on_the_keypad() {
     assert!(!h.state().radar.speed.is_ground(), "no drift yet");
     click(&mut h, "SPEED MODE");
     click(&mut h, "menu DRIFT ---");
-    h.event(eframe::egui::Event::Text("2,5".to_owned()));
-    h.key_press(eframe::egui::Key::Enter);
+    h.event(Event::Text("2,5".to_owned()));
+    h.key_press(Key::Enter);
     h.run();
     let drift = h.state().radar.speed.applied_drift().expect("both are set");
     assert!((drift - Vec2::new(2.5 * KNOT, 0.0)).length() < 1e-9);
@@ -268,7 +269,7 @@ fn manual_speed_follows_the_mouse() {
     click(&mut h, "menu MANUAL");
     let at = h.get_by_label("SPEED").rect().center();
     click(&mut h, "SPEED");
-    h.hover_at(at + eframe::egui::vec2(60.0, 0.0));
+    h.hover_at(at + vec2(60.0, 0.0));
     h.run();
     let speed = h.state().radar.speed.manual / KNOT;
     assert!((5.0..12.0).contains(&speed), "{speed}");
@@ -277,7 +278,7 @@ fn manual_speed_follows_the_mouse() {
 /// Clicks a bar, moves the mouse to a part of its width, clicks again.
 fn set_bar(h: &mut Test, name: &str, part: f32) {
     let bar = h.get_by_label(name).rect();
-    let at = bar.left_center() + eframe::egui::vec2(bar.width() * part, 0.0);
+    let at = bar.left_center() + vec2(bar.width() * part, 0.0);
     click(h, name);
     h.hover_at(at);
     h.run();
@@ -314,7 +315,174 @@ fn tuning_is_automatic_until_changed() {
     let before = h.state().radar.settings.tuning;
     let at = h.get_by_label("TUNE").rect().center();
     click(&mut h, "TUNE");
-    h.hover_at(at + eframe::egui::vec2(40.0, 0.0));
+    h.hover_at(at + vec2(40.0, 0.0));
     h.run();
     assert!(h.state().radar.settings.tuning > before + 0.05);
+}
+
+/// Drags from one point of the window to another.
+fn drag(h: &mut Test, from: Pos2, to: Pos2) {
+    h.hover_at(from);
+    h.drag_at(from);
+    h.run();
+    for step in 1..=4 {
+        h.hover_at(from + (to - from) * (step as f32 / 4.0));
+        h.run();
+    }
+    h.drop_at(to);
+    h.run();
+}
+
+/// Point of the window at a place given in radii from the centre, right and
+/// up, while own ship is at the centre.
+fn in_circle(h: &Test, right: f32, up: f32) -> Pos2 {
+    let own = h.get_by_label("OWN SHIP").rect();
+    // The handle has a radius of 14 on a grid where the circle has 535.
+    let radius = own.width() / 28.0 * 535.0;
+    own.center() + vec2(right, -up) * radius
+}
+
+fn click_at(h: &mut Test, at: Pos2) {
+    h.hover_at(at);
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run();
+}
+
+#[test]
+fn bearing_line_and_marker_are_dragged_together() {
+    let mut h = transmitting();
+    click(&mut h, "EBL 1");
+    assert!(
+        h.query_by_label("VRM 1 VALUE").is_some(),
+        "ERBL has a range"
+    );
+    let from = h.get_by_label("EBL 1 HANDLE").rect().center();
+    let to = in_circle(&h, 0.5, 0.0);
+    drag(&mut h, from, to);
+    let marker = screen(&h).tools.markers[0];
+    assert!((marker.bearing.to_degrees() - 90.0).abs() < 0.5);
+    assert!(
+        (marker.range / NM - 3.0).abs() < 0.03,
+        "{}",
+        marker.range / NM
+    );
+    click(&mut h, "VRM 1");
+    click(&mut h, "VRM 2");
+    click(&mut h, "EBL 2");
+    screenshot(&mut h, "markers");
+
+    click(&mut h, "STBY");
+    assert!(!screen(&h).tools.markers[0].is_on());
+}
+
+#[test]
+fn markers_are_set_from_their_fields() {
+    let mut h = transmitting();
+    click(&mut h, "VRM 1");
+    right_click(&mut h, "VRM 1 VALUE");
+    h.event(Event::Text("1.25".to_owned()));
+    h.key_press(Key::Enter);
+    h.run();
+    assert!((screen(&h).tools.markers[0].range / NM - 1.25).abs() < 1e-9);
+    click(&mut h, "EBL 1");
+    let at = h.get_by_label("EBL 1 VALUE").rect().center();
+    click(&mut h, "EBL 1 VALUE");
+    h.hover_at(at - vec2(40.0, 0.0));
+    h.run();
+    let bearing = screen(&h).tools.markers[0].bearing.to_degrees();
+    assert!(
+        (340.0..360.0).contains(&bearing),
+        "through north: {bearing}"
+    );
+}
+
+#[test]
+fn second_marker_is_dropped_at_sea() {
+    let mut h = transmitting();
+    click(&mut h, "PRESENTATION");
+    click(&mut h, "VRM 2");
+    let at = in_circle(&h, 0.5, 0.5);
+    choose(&mut h, "VRM 2", "OFF CENTRE");
+    click_at(&mut h, at);
+    let origin = screen(&h).tools.origin.expect("the origin was moved");
+    assert!((origin - Vec2::new(3.0 * NM, 3.0 * NM)).length() < 60.0);
+    choose(&mut h, "VRM 2", "DROP");
+    sail(&mut h, 60.0);
+    let after = screen(&h).tools.origin.expect("still there");
+    let moved = (origin - after).y / NM;
+    assert!((moved - 14.3 / 60.0).abs() < 0.02, "{moved}");
+    screenshot(&mut h, "dropped");
+}
+
+#[test]
+fn index_line_is_edited_with_the_mouse() {
+    let mut h = transmitting();
+    click(&mut h, "PI");
+    click(&mut h, "LINE 1");
+    let (centre, below) = (video::CENTRE, 0.5);
+    let bar = h.get_by_label("RANGE").rect();
+    // The range field is 204 wide on the grid, and its corner is at (6, 0).
+    let scale = bar.width() / 204.0;
+    let window = move |p: Pos2| bar.min + (p - pos2(6.0, 0.0)) * scale;
+    let at = move |right: f32, up: f32| window(centre + vec2(right, -up) * video::RADIUS);
+    drag(&mut h, at(0.0, 0.0), at(0.1, -below));
+    let line = screen(&h).tools.lines[0].expect("the line exists");
+    assert!(
+        (line.offset / NM - 3.0).abs() < 0.03,
+        "{}",
+        line.offset / NM
+    );
+    drag(&mut h, at(0.6, -below), at(0.6, 0.2));
+    screenshot(&mut h, "index_line");
+    let line = screen(&h).tools.lines[0].expect("the line exists");
+    assert!((line.offset / NM - 3.0).abs() < 0.03, "same distance");
+    assert!(line.bearing.to_degrees() < 60.0);
+
+    right_click(&mut h, "INDEX RANGE");
+    h.event(Event::Text("2".to_owned()));
+    h.key_press(Key::Enter);
+    h.run();
+    let line = screen(&h).tools.lines[0].expect("the line exists");
+    assert!((line.offset / NM - 2.0).abs() < 1e-9);
+    click(&mut h, "DELETE");
+    assert_eq!(screen(&h).tools.lines[0], None);
+    click(&mut h, "EXIT EDIT LINES");
+    assert_eq!(screen(&h).page, Page::None);
+}
+
+#[test]
+fn marks_are_added_and_deleted_by_pointing() {
+    let mut h = transmitting();
+    click(&mut h, "TOOLS");
+    assert!(h.query_by_label("ADD").is_none(), "marks need a compass");
+    click(&mut h, "PRESENTATION");
+    let places = [(0.4, 0.4), (-0.5, 0.2), (0.3, -0.6)].map(|(x, y)| in_circle(&h, x, y));
+    click(&mut h, "ADD");
+    for place in places {
+        click_at(&mut h, place);
+    }
+    right_click(&mut h, "VIDEO");
+    click(&mut h, "CURSOR DISPLAY");
+    screenshot(&mut h, "marks");
+    assert_eq!(screen(&h).tools.marks.len(), 3);
+    click(&mut h, "DELETE MARK");
+    click_at(&mut h, places[1]);
+    assert_eq!(screen(&h).tools.marks.len(), 2);
+    click(&mut h, "DELETE ALL");
+    assert!(screen(&h).tools.marks.is_empty());
+}
+
+#[test]
+fn rotating_cursor_turns_by_its_end() {
+    let mut h = transmitting();
+    click(&mut h, "TOOLS");
+    click(&mut h, "CURSOR DISPLAY");
+    click(&mut h, "CURSOR TYPE");
+    let from = h.get_by_label("CURSOR END").rect().center();
+    let to = in_circle(&h, 0.6, 0.6);
+    drag(&mut h, from, to);
+    let bearing = screen(&h).tools.cursor.bearing.to_degrees();
+    assert!((bearing - 45.0).abs() < 1.0, "{bearing}");
+    screenshot(&mut h, "rotating_cursor");
 }

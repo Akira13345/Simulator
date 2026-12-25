@@ -1,6 +1,6 @@
 //! Everything drawn inside the video circle and around its edge.
 
-use eframe::egui::{Align2, Pos2, Shape, Stroke, pos2, vec2};
+use eframe::egui::{self, Align2, Pos2, Shape, Stroke, pos2, vec2};
 use sim::Vec2;
 
 use super::canvas::Canvas;
@@ -38,13 +38,29 @@ impl Chart {
         Vec2::from_bearing(turned.bearing() + self.top, turned.length() * self.range)
     }
 
-    /// Where a line leaving own ship on a true bearing meets the circle.
-    pub fn edge(&self, bearing: f64) -> Pos2 {
-        let line = Vec2::from_bearing(bearing - self.top, 1.0);
-        let across = self.own.dot(line);
-        let distance = -across + (across * across + 1.0 - self.own.dot(self.own)).sqrt();
-        let p = self.own + line * distance;
-        CENTRE + vec2(p.x as f32, -p.y as f32) * RADIUS
+    /// Direction on the grid of a true bearing.
+    pub fn direction(&self, bearing: f64) -> egui::Vec2 {
+        let out = Vec2::from_bearing(bearing - self.top, 1.0);
+        vec2(out.x as f32, -out.y as f32)
+    }
+}
+
+/// Where a line through a point meets the video circle, as distances from
+/// that point. `out` is its direction, of length one.
+pub fn chord(point: Pos2, out: egui::Vec2) -> Option<(f32, f32)> {
+    let from_centre = point - CENTRE;
+    let along = from_centre.dot(out);
+    let inside = along * along + RADIUS * RADIUS - from_centre.length_sq();
+    let half = (inside > 0.0).then(|| inside.sqrt())?;
+    Some((-along - half, -along + half))
+}
+
+pub fn line(c: &Canvas, ends: [Pos2; 2], stroke: Stroke, dashed: bool) {
+    let ends = ends.map(|p| c.to_screen(p));
+    if dashed {
+        c.add(Shape::dashed_line(&ends, stroke, 9.0, 6.0));
+    } else {
+        c.add(Shape::line_segment(ends, stroke));
     }
 }
 
@@ -125,18 +141,19 @@ pub fn circle(c: &Canvas, centre: Pos2, radius: f32, stroke: Stroke) {
 
 pub fn heading_line(c: &Canvas, chart: &Chart, heading: f64) {
     let stroke = Stroke::new(1.0, c.palette.heading_line);
-    let own = c.to_screen(chart.place(Vec2::ZERO));
+    let own = chart.place(Vec2::ZERO);
+    let out = chart.direction(heading);
+    if let Some((_, edge)) = chord(own, out) {
+        line(c, [own, own + out * edge], stroke, false);
+    }
     c.painter()
-        .line_segment([own, c.to_screen(chart.edge(heading))], stroke);
-    c.painter()
-        .circle_filled(own, 3.0 * c.scale(), c.palette.heading_line);
+        .circle_filled(c.to_screen(own), 3.0 * c.scale(), stroke.color);
 }
 
 /// Reminder of the heading at the edge, for when own ship is off-centre.
 pub fn heading_mark(c: &Canvas, chart: &Chart, heading: f64) {
     let colour = c.palette.heading_line;
-    let out = Vec2::from_bearing(heading - chart.top, 1.0);
-    let out = vec2(out.x as f32, -out.y as f32);
+    let out = chart.direction(heading);
     let at = |radius: f32| CENTRE + out * radius;
     let ends = [c.to_screen(at(RADIUS)), c.to_screen(at(RADIUS - 22.0))];
     c.painter().line_segment(ends, Stroke::new(1.5, colour));
@@ -170,12 +187,19 @@ mod tests {
     }
 
     #[test]
-    fn edge_lies_on_the_circle() {
+    fn chords_end_on_the_circle() {
+        let own = CHART.place(Vec2::ZERO);
         for bearing in [0.0, 1.0, 2.5, 4.0] {
-            let edge = CHART.edge(bearing);
-            assert!((edge.distance(CENTRE) - RADIUS).abs() < 0.01);
-            let direction = CHART.locate(edge).bearing();
+            let out = CHART.direction(bearing);
+            let (back, ahead) = chord(own, out).expect("own ship is inside");
+            assert!(back < 0.0 && ahead > 0.0);
+            for end in [own + out * back, own + out * ahead] {
+                assert!((end.distance(CENTRE) - RADIUS).abs() < 0.01);
+            }
+            let direction = CHART.locate(own + out * ahead).bearing();
             assert!(sim::geo::wrap_pi(direction - bearing).abs() < 1e-3);
         }
+        let outside = CENTRE + vec2(2.0 * RADIUS, 0.0);
+        assert_eq!(chord(outside, vec2(0.0, 1.0)), None);
     }
 }
