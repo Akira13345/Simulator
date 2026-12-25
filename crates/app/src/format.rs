@@ -30,16 +30,22 @@ pub fn clock(seconds: f64) -> String {
 }
 
 pub fn position(p: LatLon) -> String {
-    let part = |value: f64, digits: usize, positive: char, negative: char| {
-        let side = if value < 0.0 { negative } else { positive };
-        let thousandths = (value.abs() * 60_000.0).round() as u64;
-        let (degrees, minutes) = (thousandths / 60_000, thousandths % 60_000);
-        format!(
-            "{degrees:0digits$}°{:06.3}' {side}",
-            minutes as f64 / 1000.0
-        )
-    };
-    format!("{}  {}", part(p.lat, 2, 'N', 'S'), part(p.lon, 3, 'E', 'W'))
+    format!("{}  {}", latitude(p.lat), longitude(p.lon))
+}
+
+pub fn latitude(degrees: f64) -> String {
+    degrees_and_minutes(degrees, 2, if degrees < 0.0 { 'S' } else { 'N' })
+}
+
+pub fn longitude(degrees: f64) -> String {
+    degrees_and_minutes(degrees, 3, if degrees < 0.0 { 'W' } else { 'E' })
+}
+
+fn degrees_and_minutes(value: f64, digits: usize, side: char) -> String {
+    let thousandths = (value.abs() * 60_000.0).round() as u64;
+    let (degrees, minutes) = (thousandths / 60_000, thousandths % 60_000);
+    let minutes = minutes as f64 / 1000.0;
+    format!("{degrees:0digits$}°{minutes:06.3}' {side}")
 }
 
 #[cfg(test)]

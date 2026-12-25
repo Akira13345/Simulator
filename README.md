@@ -24,6 +24,12 @@ cargo run --release
 | Espace | Pause |
 | Molette | Échelle de la vue de dessus |
 
+Le radar se règle à la souris et démarre en veille : cliquer sur **TRANSMIT**.
+Un champ devient blanc au passage du curseur, et deux petites cases indiquent
+quels boutons de la souris il accepte. Clic gauche pour agir, clic droit pour
+ouvrir un menu ou le fermer. Une barre se règle par un clic, un déplacement de
+la souris, puis un second clic.
+
 ## Avancement
 
 Le projet avance par étapes, suivies dans les
