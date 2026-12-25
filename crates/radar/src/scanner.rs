@@ -6,8 +6,9 @@ use std::ops::Range;
 use sim::geo::wrap_pi;
 use sim::{Vec2, World};
 
+use crate::clutter::Clutter;
 use crate::echo::{self, Antenna, EchoPoint};
-use crate::receiver::{Detector, Fluctuation, Random};
+use crate::receiver::{Fluctuation, Random, Receiver};
 use crate::settings::Settings;
 use crate::speed::SpeedInput;
 use crate::trails::Trails;
@@ -30,6 +31,18 @@ const SIDE_LOBE_SECTOR: f64 = 15.0 * std::f64::consts::PI / 180.0;
 const SPOT_SIZE: f64 = 1.0 / 90.0;
 /// Picture elements covered by one grain of noise.
 const GRAIN: usize = 2;
+/// Leaves some cores of a small laptop to the rest of the application.
+const MOST_THREADS: usize = 4;
+/// Neighbouring spokes that see the same waves.
+const DWELL: u64 = 3;
+/// Echoes grow by this many beam widths on each side with enhanced video.
+const ENHANCED_WIDTH: f32 = 0.6;
+/// Enhanced video leaves alone what is closer than this part of the scale.
+const ENHANCED_FROM: f64 = 0.15;
+/// Half-width of the main lobe, in beam widths.
+const MAIN_LOBE: f32 = 1.5;
+/// Strongest side lobe compared with the axis, both ways: -52 dB.
+const SIDE_LOBE_GAIN: f32 = 6.3e-6;
 /// Echoes weaker than this part of the noise are not worth adding.
 const NEGLIGIBLE: f32 = 0.02;
 
@@ -49,14 +62,16 @@ pub struct Scanner {
     angle: f64,
     /// Exercise time of the picture.
     time: f64,
-    random: Random,
     fluctuation: Fluctuation,
+    /// Same for waves and rain.
+    spikes: Fluctuation,
 }
 
 impl Default for Scanner {
     fn default() -> Self {
         let mut random = Random::new(0x5EA);
-        let fluctuation = Fluctuation::new(&mut random);
+        let fluctuation = Fluctuation::smooth(&mut random);
+        let spikes = Fluctuation::spiky(&mut random);
         Self {
             settings: Settings::default(),
             speed: SpeedInput::default(),
@@ -68,8 +83,8 @@ impl Default for Scanner {
             angle: 0.0,
             // Forces a complete picture on the first update.
             time: f64::INFINITY,
-            random,
             fluctuation,
+            spikes,
         }
     }
 }
@@ -89,9 +104,13 @@ impl Scanner {
             || previous.band != self.settings.band
             || previous.range_index() != self.settings.range_index()
             || previous.pulse() != self.settings.pulse();
-        let changed_while_paused = elapsed == 0.0 && previous != self.settings;
+        let changed = previous != self.settings;
+        if changed {
+            // Trails of clutter that is now suppressed would hide the sea.
+            self.trails.reset();
+        }
 
-        if retuned || changed_while_paused || elapsed < 0.0 {
+        if retuned || (changed && elapsed == 0.0) || elapsed < 0.0 {
             self.repaint(world);
         } else if self.settings.transmitting && elapsed > 0.0 {
             let turned = elapsed * ROTATION / 60.0 * SPOKES as f64;
@@ -180,25 +199,74 @@ impl Scanner {
             })
             .collect();
 
-        let detector = Detector::new(self.settings.gain);
-        let mut power = [0f32; RANGE_BINS];
-        for number in spokes {
-            let bearing = (number as f64 * spoke_angle).rem_euclid(TAU);
-            let start = self.random.next();
-            let noise = self.fluctuation.run(start, RANGE_BINS / GRAIN);
-            for (grain, n) in power.chunks_mut(GRAIN).zip(noise) {
-                grain.fill(n);
+        let bin = self.bin_length();
+        let pulse = self.settings.pulse();
+        let clutter = Clutter::new(world, &antenna, pulse, bin);
+        let speckle_grain = GRAIN.max((pulse.echo_length() / bin) as usize);
+        let tuning = 10f64.powf(-self.settings.tuning_loss(self.time) / 10.0) as f32;
+        let sweep = Sweep {
+            points: sector,
+            clutter,
+            speckle_grain,
+            tuning,
+        };
+
+        let mut video = vec![0; (spokes.end - spokes.start) as usize * RANGE_BINS];
+        let share = video
+            .len()
+            .div_ceil(threads(&spokes))
+            .next_multiple_of(RANGE_BINS);
+        let this = &*self;
+        std::thread::scope(|scope| {
+            let mut first = spokes.start;
+            for rows in video.chunks_mut(share) {
+                let (sweep, start) = (&sweep, first);
+                first += (rows.len() / RANGE_BINS) as u64;
+                if rows.len() == share && first == spokes.end && start == spokes.start {
+                    // A small sector is not worth another thread.
+                    this.receive(sweep, start, rows);
+                } else {
+                    scope.spawn(move || this.receive(sweep, start, rows));
+                }
             }
+        });
 
-            self.add_echoes(&sector, bearing, number / SPOKES as u64, &mut power);
-
+        for (number, row) in spokes.zip(video.chunks(RANGE_BINS)) {
             let spoke = (number % SPOKES as u64) as usize;
-            let row = &mut self.video[spoke * RANGE_BINS..][..RANGE_BINS];
-            for (pixel, &p) in row.iter_mut().zip(&power) {
-                *pixel = detector.brightness(p);
-            }
-            self.trails.record(bearing, row);
+            self.video[spoke * RANGE_BINS..][..RANGE_BINS].copy_from_slice(row);
+            self.trails.record(spoke_bearing(number), row);
             self.dirty[spoke] = true;
+        }
+    }
+
+    /// Computes consecutive spokes, the first of them numbered `first`.
+    fn receive(&self, sweep: &Sweep, first: u64, video: &mut [u8]) {
+        let mut receiver = Receiver::new(&self.settings, self.bin_length(), RANGE_BINS);
+        let mut power = [0f32; RANGE_BINS];
+        let mut passed = [1f32; RANGE_BINS];
+        for (number, row) in (first..).zip(video.chunks_mut(RANGE_BINS)) {
+            let bearing = spoke_bearing(number);
+            power.fill(0.0);
+            // The sea has changed when the antenna comes round again.
+            let speckle = scramble(number / DWELL);
+            sweep.clutter.add(
+                bearing,
+                &self.spikes,
+                speckle,
+                sweep.speckle_grain,
+                &mut power,
+                &mut passed,
+            );
+            let scan = number / SPOKES as u64;
+            self.add_echoes(&sweep.points, bearing, scan, &passed, &mut power);
+
+            let noise = self.fluctuation.run(scramble(!number), RANGE_BINS / GRAIN);
+            for (grain, n) in power.chunks_mut(GRAIN).zip(noise) {
+                for p in grain {
+                    *p = *p * sweep.tuning + n;
+                }
+            }
+            receiver.process(&power, row);
         }
     }
 
@@ -207,6 +275,7 @@ impl Scanner {
         points: &[(usize, EchoPoint)],
         bearing: f64,
         scan: u64,
+        passed: &[f32],
         power: &mut [f32],
     ) {
         let bin = self.bin_length() as f32;
@@ -217,14 +286,28 @@ impl Scanner {
         let spread = (length as f32 / bin).ceil() as usize;
         let gain = 10f64.powf(pulse.gain() / 10.0) as f32;
         let beam = self.settings.band.beam_width() as f32;
+        let enhanced_from = if self.settings.is_enhanced() {
+            (self.settings.range_metres() * ENHANCED_FROM) as f32
+        } else {
+            f32::INFINITY
+        };
 
         for &(index, point) in points {
             let first = (point.range / bin) as usize;
             if first >= power.len() {
                 continue;
             }
-            let off = wrap_pi(f64::from(point.bearing) - bearing) as f32;
-            let peak = point.power * gain * beam_pattern(off, beam);
+            let mut off = wrap_pi(f64::from(point.bearing) - bearing).abs() as f32;
+            let mut length = spread;
+            if point.range > enhanced_from {
+                off = (off - ENHANCED_WIDTH * beam).max(0.0);
+                length *= 2;
+            }
+            // Most points are far from the beam: settle those cheaply.
+            if off > MAIN_LOBE * beam && point.power * gain * SIDE_LOBE_GAIN < NEGLIGIBLE {
+                continue;
+            }
+            let peak = point.power * gain * passed[first] * beam_pattern(off, beam);
             if peak < NEGLIGIBLE {
                 continue;
             }
@@ -233,7 +316,7 @@ impl Scanner {
                 scan.wrapping_mul(0x9E37_79B1)
                     .wrapping_add(index as u64 * 7919),
             );
-            let last = (first + spread).min(power.len());
+            let last = (first + length).min(power.len());
             for p in &mut power[first..last] {
                 *p += peak * sparkle;
             }
@@ -241,18 +324,44 @@ impl Scanner {
     }
 }
 
+/// What the antenna meets while it paints some spokes.
+struct Sweep {
+    points: Vec<(usize, EchoPoint)>,
+    clutter: Clutter,
+    speckle_grain: usize,
+    /// Part of the signal left by the tuning.
+    tuning: f32,
+}
+
+/// Threads used to paint some spokes: only a complete picture needs several.
+fn threads(spokes: &Range<u64>) -> usize {
+    if spokes.end - spokes.start < SPOKES as u64 / 4 {
+        return 1;
+    }
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(MOST_THREADS))
+}
+
+/// True bearing of a spoke numbered from the start of the exercise.
+fn spoke_bearing(number: u64) -> f64 {
+    (number % SPOKES as u64) as f64 / SPOKES as f64 * TAU
+}
+
+/// Spreads consecutive numbers all over the range.
+fn scramble(number: u64) -> u64 {
+    number.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32
+}
+
 /// Relative power received `off` radians away from the axis, both ways.
 fn beam_pattern(off: f32, width: f32) -> f32 {
-    let off = off.abs();
     let main_lobe = -24.0 * (off / width).powi(2);
-    let side_lobes = -52.0 - 1.2 * off.to_degrees();
+    let side_lobes = 10.0 * SIDE_LOBE_GAIN.log10() - 1.2 * off.to_degrees();
     10f32.powf(main_lobe.max(side_lobes) / 10.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{Band, Pulse};
+    use crate::settings::{AntiClutter, Band, Pulse};
     use sim::geo::{LatLon, LocalFrame, NM};
     use sim::{EngineOrder, OwnShip, Plan, ShipModel, Target, VesselKind};
 
@@ -381,8 +490,111 @@ mod tests {
         let mut scanner = transmitting();
         scanner.update(&w);
         let before = lit(&scanner);
-        scanner.settings.gain = 0.6;
+        scanner.settings.set_gain(0.6);
         scanner.update(&w);
         assert!(lit(&scanner) > 10 * before);
+    }
+    /// Strong breeze from the north.
+    fn windy(targets: Vec<Target>) -> World {
+        let mut w = world(targets);
+        w.environment.wind_speed = 10.0;
+        w
+    }
+
+    /// Lit part of the sector around a bearing, between two ranges in miles.
+    fn lit(scanner: &Scanner, bearing: f64, from: f64, to: f64) -> f64 {
+        let middle = (bearing / 360.0 * SPOKES as f64) as usize + SPOKES;
+        let bin = |miles: f64| (miles * NM / scanner.bin_length()) as usize;
+        let bins = bin(from)..bin(to);
+        let count: usize = (middle - 80..middle + 80)
+            .map(|s| &scanner.spoke(s % SPOKES)[bins.clone()])
+            .map(|s| s.iter().filter(|&&v| v > 0).count())
+            .sum();
+        count as f64 / (160 * bins.len()) as f64
+    }
+
+    fn painted(w: &World, change: impl FnOnce(&mut Settings)) -> Scanner {
+        let mut scanner = transmitting();
+        scanner.settings.sea = 0.0;
+        scanner.settings.set_range_index(6);
+        change(&mut scanner.settings);
+        scanner.update(w);
+        scanner
+    }
+
+    #[test]
+    fn sea_clutter_is_strongest_upwind_and_the_sea_control_removes_it() {
+        let w = windy(vec![]);
+        let raw = painted(&w, |_| {});
+        assert!(lit(&raw, 0.0, 0.3, 1.0) > 0.9);
+        assert!(lit(&raw, 0.0, 2.0, 3.0) > 2.0 * lit(&raw, 90.0, 2.0, 3.0));
+        assert!(lit(&raw, 0.0, 5.0, 6.0) < 0.05, "only close to own ship");
+        let set = painted(&w, |s| s.sea = 0.45);
+        let left = lit(&set, 0.0, 0.3, 1.0);
+        assert!((0.0005..0.35).contains(&left), "{left}");
+        let s_band = painted(&w, |s| s.band = Band::S);
+        let (s, x) = (lit(&s_band, 0.0, 1.5, 3.0), lit(&raw, 0.0, 1.5, 3.0));
+        assert!(s < 0.6 * x, "{s} against {x}");
+    }
+
+    #[test]
+    fn too_much_sea_control_or_too_little_gain_loses_small_boats() {
+        let w = world(vec![target(VesselKind::Fishing, 0.0, 3.0)]);
+        let visible = |change: fn(&mut Settings)| seen(&painted(&w, change), 0.0, 3.0) > 60;
+        assert!(visible(|_| {}));
+        assert!(!visible(|s| s.sea = 1.0));
+        assert!(!visible(|s| s.set_gain(0.0)));
+    }
+
+    #[test]
+    fn rain_hides_ships_until_the_rain_control_is_used() {
+        let mut w = world(vec![target(VesselKind::Tanker, 0.0, 4.0)]);
+        w.showers = vec![sim::Shower {
+            position: Vec2::new(0.0, 4.0 * NM),
+            radius: 1.5 * NM,
+            rate: 25.0,
+        }];
+        let raw = painted(&w, |_| {});
+        assert!(
+            lit(&raw, 0.0, 3.0, 3.8) > 0.6,
+            "{}",
+            lit(&raw, 0.0, 3.0, 3.8)
+        );
+        let set = painted(&w, |s| s.rain = 0.8);
+        assert!(
+            lit(&set, 0.0, 3.0, 3.8) < 0.1,
+            "{}",
+            lit(&set, 0.0, 3.0, 3.8)
+        );
+        assert!(seen(&set, 0.0, 4.0) > 100, "the ship is still there");
+        let s_band = painted(&w, |s| s.band = Band::S);
+        assert!(lit(&s_band, 0.0, 3.0, 3.8) < 0.1, "S band sees through");
+    }
+
+    #[test]
+    fn automatic_control_keeps_ships_and_removes_clutter() {
+        let w = windy(vec![target(VesselKind::Tug, 0.0, 1.5)]);
+        let auto = painted(&w, |s| s.anti_clutter = AntiClutter::Automatic);
+        let left = lit(&auto, 0.0, 0.3, 1.2);
+        assert!(left < 0.08, "{left}");
+        assert!(seen(&auto, 0.0, 1.5) > 100);
+    }
+
+    #[test]
+    fn bad_tuning_loses_echoes_but_not_noise() {
+        let w = world(vec![target(VesselKind::Fishing, 0.0, 4.0)]);
+        let tuned = painted(&w, |s| (s.afc, s.tuning) = (false, 0.63));
+        assert!(seen(&tuned, 0.0, 4.0) > 60);
+        let detuned = painted(&w, |s| (s.afc, s.tuning) = (false, 0.2));
+        assert!(seen(&detuned, 0.0, 4.0) < 60);
+        assert!(lit(&detuned, 180.0, 5.0, 9.0) > 0.0005);
+    }
+
+    #[test]
+    fn enhanced_video_enlarges_echoes() {
+        let w = world(vec![target(VesselKind::Tug, 0.0, 4.0)]);
+        let plain = painted_width(&painted(&w, |_| {}), 4.0);
+        let enhanced = painted_width(&painted(&w, Settings::toggle_enhanced), 4.0);
+        assert!(enhanced > 1.3 * plain, "{enhanced} against {plain}");
     }
 }
