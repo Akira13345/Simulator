@@ -3,9 +3,10 @@
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use sim::geo::wrap_pi;
+use sim::geo::{NM, wrap_pi};
 use sim::{Vec2, World};
 
+use crate::alarms::{AlarmKind, Alarms, Limits};
 use crate::clutter::Clutter;
 use crate::contact::Contact;
 use crate::echo::{self, Antenna, EchoPoint};
@@ -15,6 +16,7 @@ use crate::speed::SpeedInput;
 use crate::tracker::{self, Plot, Refusal, Track, Tracker};
 use crate::trails::Trails;
 use crate::view::{Motion, View};
+use crate::zones::GuardZone;
 
 /// Directions stored in the picture, over the whole horizon.
 pub const SPOKES: usize = 2048;
@@ -50,6 +52,14 @@ const NEGLIGIBLE: f32 = 0.02;
 /// An echo this many times stronger than the noise and clutter around it is
 /// noticed by the tracker.
 const DETECTION: f64 = 4.0;
+/// An echo has to be seen twice in a guard zone, within this distance in
+/// metres and this time in seconds, before it is taken for a ship.
+const SAME_ECHO: f64 = 250.0;
+const SEEN_AGAIN: f64 = 6.0;
+/// Targets dropped automatically: past for this long in seconds, and further
+/// than this in metres.
+const DROP_AFTER: f64 = 180.0;
+const DROP_BEYOND: f64 = 10.0 * NM;
 /// Shortest range scale on which targets can be acquired, in nautical miles.
 const ACQUIRE_FROM: f64 = 0.25;
 
@@ -61,6 +71,14 @@ pub struct Scanner {
     pub view: View,
     pub trails: Trails,
     pub tracker: Tracker,
+    pub alarms: Alarms,
+    pub limits: Limits,
+    pub zones: [GuardZone; 2],
+    /// Targets that are no longer a danger are dropped.
+    pub autodrop: bool,
+    /// Echoes seen once in a guard zone, in the frame of the speed input,
+    /// and when.
+    suspects: Vec<(Vec2, f64)>,
     /// Settings used for the picture in memory.
     applied: Settings,
     /// Brightness by spoke then range; spoke zero looks north.
@@ -88,6 +106,11 @@ impl Default for Scanner {
             view: View::default(),
             trails: Trails::default(),
             tracker: Tracker::default(),
+            alarms: Alarms::default(),
+            limits: Limits::default(),
+            zones: [GuardZone::ahead(4.0, 1.0), GuardZone::ahead(2.0, 1.0)],
+            autodrop: false,
+            suspects: Vec::new(),
             applied: Settings::default(),
             video: vec![0; SPOKES * RANGE_BINS],
             dirty: vec![true; SPOKES],
@@ -124,6 +147,8 @@ impl Scanner {
 
         if elapsed < 0.0 || !self.settings.transmitting {
             self.tracker.cancel_all();
+            self.alarms.clear();
+            self.suspects.clear();
         }
 
         if retuned || (changed && elapsed == 0.0) || elapsed < 0.0 {
@@ -138,6 +163,7 @@ impl Scanner {
             self.paint(world, spokes.clone(), &points);
             self.track(world, spokes, &points);
         }
+        self.watch(world);
     }
 
     /// Moves the view and the trails with own ship.
@@ -181,33 +207,118 @@ impl Scanner {
         if !self.settings.transmitting || self.settings.range_scale() < ACQUIRE_FROM {
             return Err(Refusal::WrongScale);
         }
-        self.tracker
-            .acquire(place, reach, self.time, self.travelled)
+        let result = self
+            .tracker
+            .acquire(place, reach, self.time, self.travelled);
+        if result == Err(Refusal::TracksFull) {
+            self.alarms.raise(AlarmKind::TracksFull, None);
+        }
+        result
     }
 
     /// What is known of a target being followed.
     pub fn contact(&self, track: &Track, world: &World) -> Contact {
-        let velocity = track.velocity();
-        Contact {
-            position: track.place(self.time) - self.travelled,
-            velocity,
-            relative: velocity - self.speed.velocity(world),
-        }
+        track.contact(self.time, self.travelled, self.speed.velocity(world))
     }
 
     /// Follows the targets in the sector just painted.
     fn track(&mut self, world: &World, spokes: Range<u64>, points: &[EchoPoint]) {
-        if spokes.is_empty() || self.tracker.tracks().is_empty() {
+        let watching = self.zones.iter().any(|zone| zone.on);
+        if spokes.is_empty() || (self.tracker.tracks().is_empty() && !watching) {
             return;
         }
         let plots = self.detect(world, spokes.end / SPOKES as u64, points);
-        self.tracker.update(&tracker::Sweep {
+        let sweep = tracker::Sweep {
             spokes,
             plots: &plots,
             time: self.time,
             own: self.travelled,
             beam: self.settings.band.beam_width(),
-        });
+        };
+        self.tracker.update(&sweep);
+        for plot in &plots {
+            if watching && sweep.covers(plot.position) {
+                self.guard(plot.position, world.own.heading());
+            }
+        }
+    }
+
+    /// Acquires an echo that appears in a guard zone.
+    fn guard(&mut self, place: Vec2, heading: f64) {
+        let is_inside = |zone: &GuardZone| zone.on && zone.contains(place, heading);
+        if !self.zones.iter().any(is_inside) || place.length() < tracker::CLOSEST {
+            return;
+        }
+        let (time, fixed) = (self.time, place + self.travelled);
+        let is_near = |other: Vec2| (other - fixed).length() < SAME_ECHO;
+        if self.tracker.tracks().iter().any(|t| is_near(t.place(time))) {
+            return;
+        }
+        self.suspects.retain(|&(_, seen)| time - seen < SEEN_AGAIN);
+        let seen_before = self.suspects.iter().position(|&(other, _)| is_near(other));
+        let Some(index) = seen_before else {
+            self.suspects.push((fixed, time));
+            return;
+        };
+        self.suspects.remove(index);
+        if let Ok(number) = self.acquire(place, SAME_ECHO) {
+            self.alarms.raise(AlarmKind::ZoneEntry, Some(number));
+        }
+    }
+
+    /// Raises and removes the alarms of the targets being followed.
+    fn watch(&mut self, world: &World) {
+        let heading = world.own.heading();
+        let own_velocity = self.speed.velocity(world);
+        let mut dropped = Vec::new();
+        for track in self.tracker.tracks_mut() {
+            let contact = track.contact(self.time, self.travelled, own_velocity);
+            let target = Some(track.number());
+            let alarms = &mut self.alarms;
+
+            let known = track.is_settled();
+            let already = alarms.has(AlarmKind::Approach, target);
+            let danger = known && self.limits.approach(&contact, already);
+            alarms.set(AlarmKind::Approach, target, danger);
+            let already = alarms.has(AlarmKind::BowCrossing, target);
+            let crossing = known && self.limits.bow_crossing(&contact, heading, already);
+            alarms.set(AlarmKind::BowCrossing, target, crossing);
+            alarms.set(AlarmKind::LostTarget, target, track.is_lost());
+
+            let inside = self
+                .zones
+                .map(|zone| zone.on && zone.contains(contact.position, heading));
+            let before = track.zones.replace(inside).unwrap_or(inside);
+            if inside
+                .iter()
+                .zip(before)
+                .any(|(&now, before)| now && !before)
+            {
+                alarms.raise(AlarmKind::ZoneEntry, target);
+            }
+
+            let astern = wrap_pi(contact.position.bearing() - heading).abs() > TAU / 4.0;
+            if self.autodrop
+                && known
+                && !danger
+                && !crossing
+                && !inside.contains(&true)
+                && contact.approach().tcpa < -DROP_AFTER
+                && astern
+                && contact.position.length() > DROP_BEYOND
+            {
+                dropped.push(track.number());
+            }
+        }
+        for number in dropped {
+            self.tracker.cancel(number);
+        }
+        let tracker = &self.tracker;
+        self.alarms
+            .keep_targets(|number| tracker.get(number).is_some());
+        if tracker.tracks().len() < tracker::MOST_TRACKS {
+            self.alarms.set(AlarmKind::TracksFull, None, false);
+        }
     }
 
     /// Echoes that stand out from the noise and the clutter, whatever the
@@ -788,5 +899,81 @@ mod tests {
         assert!(scanner.tracker.tracks().is_empty());
         let refused = scanner.acquire(Vec2::new(0.0, 4.0 * NM), 300.0);
         assert_eq!(refused, Err(Refusal::WrongScale));
+    }
+
+    #[test]
+    fn dangerous_targets_raise_alarms() {
+        // Crosses from starboard, close ahead.
+        let mut w = under_way(vec![moving(VesselKind::Bulk, (1.5, 2.2), 270.0, 12.0)]);
+        let mut scanner = transmitting();
+        scanner.update(&w);
+        let place = w.targets[0].position();
+        scanner.acquire(place, 300.0).expect("it can be acquired");
+        run(&mut scanner, &mut w, 30.0);
+        assert_eq!(scanner.alarms.pending(), None, "not settled yet");
+        run(&mut scanner, &mut w, 60.0);
+        let kind = |s: &Scanner| s.alarms.pending().map(|a| a.kind);
+        assert_eq!(kind(&scanner), Some(AlarmKind::BowCrossing));
+        scanner.alarms.acknowledge();
+        assert_eq!(kind(&scanner), Some(AlarmKind::Approach));
+        scanner.alarms.acknowledge();
+        run(&mut scanner, &mut w, 5.0);
+        assert_eq!(kind(&scanner), None, "acknowledged once and for all");
+        scanner.limits.cpa = 0.0;
+        scanner.limits.bow_range = 0.0;
+        scanner.update(&w);
+        assert_eq!(scanner.alarms.acknowledged().count(), 0);
+    }
+
+    #[test]
+    fn guard_zones_acquire_what_enters() {
+        let mut w = world(vec![moving(VesselKind::Tanker, (0.0, 3.4), 180.0, 15.0)]);
+        let mut scanner = transmitting();
+        scanner.zones[1].on = true;
+        scanner.update(&w);
+        run(&mut scanner, &mut w, 30.0);
+        assert!(scanner.tracker.tracks().is_empty(), "still outside");
+        run(&mut scanner, &mut w, 90.0);
+        assert_eq!(scanner.tracker.tracks().len(), 1, "acquired only once");
+        assert!(scanner.alarms.has(AlarmKind::ZoneEntry, Some(1)));
+        // A target already followed also raises the alarm in the other zone.
+        while scanner.alarms.pending().is_some() {
+            scanner.alarms.acknowledge();
+        }
+        scanner.zones[0] = GuardZone::ahead(1.0, 0.9);
+        scanner.zones[0].on = true;
+        run(&mut scanner, &mut w, 240.0);
+        assert!(scanner.alarms.has(AlarmKind::ZoneEntry, Some(1)));
+    }
+
+    #[test]
+    fn a_lost_target_raises_an_alarm_until_it_is_forgotten() {
+        let mut w = world(vec![target(VesselKind::Tanker, 0.0, 4.0)]);
+        let mut scanner = transmitting();
+        scanner.update(&w);
+        let place = w.targets[0].position();
+        scanner.acquire(place, 300.0).expect("it can be acquired");
+        run(&mut scanner, &mut w, 20.0);
+        w.targets.clear();
+        run(&mut scanner, &mut w, 20.0);
+        assert!(scanner.alarms.has(AlarmKind::LostTarget, Some(1)));
+        run(&mut scanner, &mut w, 140.0);
+        assert_eq!(scanner.alarms.pending(), None);
+    }
+
+    #[test]
+    fn past_and_distant_targets_can_be_dropped() {
+        let mut w = world(vec![moving(VesselKind::Tanker, (0.0, -10.2), 180.0, 15.0)]);
+        w.targets[0].ordered_speed = 15.0 * KNOT;
+        let mut scanner = transmitting();
+        scanner.settings.set_range_index(7);
+        scanner.update(&w);
+        let place = w.targets[0].position();
+        scanner.acquire(place, 300.0).expect("it can be acquired");
+        run(&mut scanner, &mut w, 60.0);
+        assert_eq!(scanner.tracker.tracks().len(), 1);
+        scanner.autodrop = true;
+        scanner.update(&w);
+        assert!(scanner.tracker.tracks().is_empty());
     }
 }

@@ -33,6 +33,10 @@ la souris, puis un second clic.
 Pour suivre un navire, cliquer sur son écho : le vecteur apparaît après environ
 40 secondes, et devient précis après 3 minutes. Un clic droit abandonne la cible.
 
+Les alarmes clignotent en rouge sous les marqueurs : un clic les acquitte. La
+touche AZ règle deux zones de garde, qui acquièrent seules ce qui y entre. Les
+limites de CPA et de TCPA sont dans ARPA, puis LIMITS & SETTINGS.
+
 ## Avancement
 
 Le projet avance par étapes, suivies dans les

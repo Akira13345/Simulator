@@ -3,6 +3,7 @@
 mod arpa;
 mod canvas;
 mod gpu;
+mod guard;
 mod measure;
 mod menu;
 #[cfg(test)]
@@ -24,7 +25,7 @@ use arpa::Arpa;
 use canvas::{Canvas, Keys, area};
 use gpu::{Colours, Placement, Uploads};
 use measure::{Grab, Pick};
-use menu::{Change, Entry, Hold, Item, Menu, Value};
+use menu::{Change, Entry, Hold, Item, Limit, Menu, Value};
 use theme::{Brilliance, Level, Part};
 use tools::{IndexLine, Tools};
 use video::Chart;
@@ -39,7 +40,9 @@ enum Page {
     None,
     Arpa,
     Brilliance,
+    GuardZones,
     IndexLines,
+    Limits,
     Navigation,
     System,
     Tools,
@@ -97,6 +100,8 @@ pub struct RadarScreen {
     synthetics_hidden: bool,
     tools: Tools,
     arpa: Arpa,
+    /// Guard zone being edited.
+    edited_zone: Option<usize>,
     /// Action waiting for a click in the video circle.
     picking: Option<Pick>,
     /// Index line held by the mouse.
@@ -118,6 +123,7 @@ impl Default for RadarScreen {
             synthetics_hidden: false,
             tools: Tools::default(),
             arpa: Arpa::default(),
+            edited_zone: None,
             picking: None,
             grab: None,
             prompt: None,
@@ -169,6 +175,7 @@ impl RadarScreen {
         // The picture comes first: whatever is drawn over it has priority.
         self.use_picture(c, &chart, turn);
         if transmitting {
+            self.edit_zone(c, &chart, heading, radar);
             self.point_at_targets(c, &chart, world, radar);
         }
         self.transceiver_fields(c, radar);
@@ -181,7 +188,10 @@ impl RadarScreen {
         self.use_handles(c, &chart, turn);
         if !self.synthetics_hidden {
             self.draw_tools(c, &chart, turn, radar);
-            self.draw_targets(c, &chart, world, radar);
+            if transmitting {
+                self.draw_zones(c, &chart, heading, radar);
+                self.draw_targets(c, &chart, world, radar);
+            }
         }
         let exit = self.menu_page(c, radar);
         if self.page == Page::None {
@@ -198,7 +208,7 @@ impl RadarScreen {
                 video::cursor(c, at);
                 self.cursor_box(c, &chart, at, world);
             }
-            None => self.soft_keys(c, radar.settings.range_scale()),
+            None => self.soft_keys(c, radar),
         }
 
         match held {
@@ -256,6 +266,13 @@ impl RadarScreen {
                     Value::Tuning => 0.002,
                     Value::Ebl(_) | Value::IndexBearing => 0.2,
                     Value::VectorTime => 0.05,
+                    Value::Limit(limit) => {
+                        if limit.is_time() {
+                            0.05
+                        } else {
+                            0.01
+                        }
+                    }
                     Value::Vrm(_) | Value::IndexRange => radar.settings.range_scale() / 400.0,
                     _ => return,
                 };
@@ -275,6 +292,12 @@ impl RadarScreen {
             Value::Ebl(i) => self.tools.markers[i].bearing.to_degrees(),
             Value::Vrm(i) => self.tools.markers[i].range / NM,
             Value::VectorTime => self.arpa.vector_time,
+            Value::Limit(limit) => match limit {
+                Limit::Cpa => radar.limits.cpa / NM,
+                Limit::Tcpa => radar.limits.tcpa / 60.0,
+                Limit::BowRange => radar.limits.bow_range / NM,
+                Limit::BowTime => radar.limits.bow_time / 60.0,
+            },
             Value::IndexRange => self.edited().map_or(0.0, |l| l.offset.abs() / NM),
             Value::IndexBearing => self.edited().map_or(0.0, |l| l.bearing.to_degrees()),
             Value::Gain | Value::Rain | Value::Sea | Value::Brilliance(_) => 0.0,
@@ -295,6 +318,15 @@ impl RadarScreen {
             Value::Vrm(i) => self.tools.markers[i].range = number.clamp(0.0, 99.0) * NM,
             Value::VectorTime => {
                 self.arpa.vector_time = number.clamp(0.0, arpa::LONGEST_TIME);
+            }
+            Value::Limit(limit) => {
+                let limits = &mut radar.limits;
+                match limit {
+                    Limit::Cpa => limits.cpa = number.clamp(0.0, 20.0) * NM,
+                    Limit::Tcpa => limits.tcpa = number.clamp(0.0, 60.0) * 60.0,
+                    Limit::BowRange => limits.bow_range = number.clamp(0.0, 20.0) * NM,
+                    Limit::BowTime => limits.bow_time = number.clamp(0.0, 60.0) * 60.0,
+                }
             }
             Value::IndexRange => {
                 if let Some(line) = self.tools.edited_line() {
@@ -361,6 +393,7 @@ impl RadarScreen {
             }
             Menu::Centre => vec![Item::new("MAX VIEW", false)],
             Menu::Marker => self.marker_items(radar),
+            Menu::Alarms => self.alarm_items(radar),
         }
     }
 
@@ -391,6 +424,7 @@ impl RadarScreen {
             },
             Menu::Centre => radar.view.look_ahead(heading, heading),
             Menu::Marker => self.choose_placing(index, radar),
+            Menu::Alarms => self.choose_alarm(index, radar),
         }
     }
 
@@ -398,8 +432,9 @@ impl RadarScreen {
     fn off_centre(&mut self, c: &mut Canvas, chart: &Chart, world: &World, radar: &mut Scanner) {
         let own = chart.place(Vec2::ZERO);
         // Editing index lines needs the mouse for itself.
-        let movable = self.tools.editing.is_none() && self.picking.is_none();
-        if movable && let Some(at) = c.drag("OWN SHIP", own, 14.0) {
+        if !self.picture_is_taken()
+            && let Some(at) = c.drag("OWN SHIP", own, 14.0)
+        {
             let place = (at - video::CENTRE) / video::RADIUS;
             radar
                 .view
@@ -633,7 +668,7 @@ impl RadarScreen {
         let heading = format::bearing(own.heading());
         c.label(area(1240.0, 0.0, 1385.0, 56.0), &heading, 32.0);
         let green = c.palette.text;
-        c.label(area(1196.0, 343.0, 1487.0, 384.0), "NO ALARMS", 31.0);
+        self.alarm_box(c, radar);
         self.user_data_box(c, world);
         c.text(
             pos2(1317.0, 1061.0),
@@ -854,7 +889,7 @@ impl RadarScreen {
     }
 
     /// The nine soft keys, or those of the open menu.
-    fn soft_keys(&mut self, c: &mut Canvas, range_scale: f64) {
+    fn soft_keys(&mut self, c: &mut Canvas, radar: &mut Scanner) {
         let place = |column: usize, row: usize| {
             let (x, y) = (1145.0 + 116.5 * column as f32, 879.0 + 52.3 * row as f32);
             area(x, y, x + 109.0, y + 43.0)
@@ -883,9 +918,17 @@ impl RadarScreen {
             self.index_keys(c, place);
             return;
         }
+        if self.page == Page::GuardZones {
+            self.zone_keys(c, place, radar);
+            return;
+        }
+        let range_scale = radar.settings.range_scale();
         self.tool_keys(c, place(1, 0), place(2, 0), range_scale);
+        if c.key("AZ", place(0, 0), "AZ", 25.0, Keys::Left).left {
+            self.page = Page::GuardZones;
+        }
         // Keys without a function yet are never highlighted.
-        for (column, row, name) in [(0, 0, "AZ"), (0, 2, "TRIAL"), (1, 2, "MAPS")] {
+        for (column, row, name) in [(0, 2, "TRIAL"), (1, 2, "MAPS")] {
             c.label(place(column, row), name, 25.0);
         }
         let clicks = c.key("ARPA", place(0, 1), "ARPA", 25.0, Keys::Both);
@@ -926,6 +969,8 @@ impl RadarScreen {
             Page::System => ("SYSTEM", "EXIT SYSTEM"),
             Page::IndexLines => ("EDIT INDEX LINES", "EXIT EDIT LINES"),
             Page::Tools => ("TOOLS", "EXIT TOOLS"),
+            Page::GuardZones => ("GUARD ZONES", "EXIT GUARD ZONES"),
+            Page::Limits => ("LIMITS & SETTINGS", "EXIT LIMITS"),
         };
         // The keys of the ARPA menu are below its box.
         let below = self.page == Page::Arpa;
@@ -943,6 +988,8 @@ impl RadarScreen {
         match self.page {
             Page::None => {}
             Page::Arpa => self.arpa_menu(c, line, radar),
+            Page::GuardZones => self.zones_menu(c, line, radar),
+            Page::Limits => self.limits_menu(c, line, radar),
             Page::Brilliance => {
                 let clicks = c.react("LEVEL", line(0), Keys::Both);
                 let colour = c.text_colour(clicks.hovered);
@@ -986,7 +1033,12 @@ impl RadarScreen {
         let top = if below { 612.0 } else { MENU.bottom() - 34.0 };
         let r = area(MENU.left(), top, MENU.right(), top + 34.0);
         if c.key(close, r, close, 23.0, Keys::Left).left || exit {
-            self.page = Page::None;
+            self.page = if self.page == Page::Limits {
+                Page::Arpa
+            } else {
+                Page::None
+            };
+            self.store_zone(radar);
             self.tools.editing = None;
             self.picking = None;
         }
@@ -1086,6 +1138,7 @@ fn value_title(value: Value) -> &'static str {
         Value::Ebl(_) | Value::IndexBearing => "BEARING",
         Value::Vrm(_) | Value::IndexRange => "RANGE",
         Value::VectorTime => "MINUTES",
+        Value::Limit(limit) => limit.name(),
         Value::Gain | Value::Rain | Value::Sea | Value::Tuning | Value::Brilliance(_) => "",
     }
 }

@@ -4,6 +4,7 @@
 //! power sent back by every reflector is worked out, receiver noise is added,
 //! and the result is stored in a picture indexed by true bearing and range.
 
+pub mod alarms;
 mod clutter;
 mod contact;
 mod echo;
@@ -14,7 +15,9 @@ mod speed;
 pub mod tracker;
 pub mod trails;
 pub mod view;
+mod zones;
 
+pub use alarms::{Alarm, AlarmKind, Alarms, Limits};
 pub use contact::{BowCrossing, Contact};
 pub use scanner::{RANGE_BINS, SPOKES, Scanner, VIEW_RATIO};
 pub use settings::{AntiClutter, Band, Pulse, Settings};
@@ -22,3 +25,4 @@ pub use speed::{SpeedInput, SpeedSource};
 pub use tracker::{Refusal, Track, Tracker};
 pub use trails::{TrailLength, Trails};
 pub use view::{Motion, Presentation, View};
+pub use zones::GuardZone;

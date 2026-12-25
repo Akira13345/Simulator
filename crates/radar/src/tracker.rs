@@ -13,6 +13,7 @@ use std::ops::Range;
 use sim::Vec2;
 use sim::geo::{NM, wrap_tau};
 
+use crate::contact::Contact;
 use crate::echo::EchoPoint;
 use crate::receiver::Random;
 use crate::scanner::SPOKES;
@@ -148,6 +149,8 @@ pub struct Track {
     missed: u32,
     /// Mean difference between the plots and what was expected.
     residual: Vec2,
+    /// Guard zones the target was in, once known.
+    pub(crate) zones: Option<[bool; 2]>,
 }
 
 impl Track {
@@ -166,8 +169,13 @@ impl Track {
         self.missed >= SCANS_TO_LOSE
     }
 
-    pub(crate) fn velocity(&self) -> Vec2 {
-        self.velocity
+    /// Movement compared with own ship's, given by the speed input.
+    pub(crate) fn contact(&self, time: f64, own: Vec2, own_velocity: Vec2) -> Contact {
+        Contact {
+            position: self.place(time) - own,
+            velocity: self.velocity,
+            relative: self.velocity - own_velocity,
+        }
     }
 
     /// Expected place at some time.
@@ -271,6 +279,10 @@ impl Tracker {
         self.tracks.iter().find(|t| t.number == number)
     }
 
+    pub(crate) fn tracks_mut(&mut self) -> &mut [Track] {
+        &mut self.tracks
+    }
+
     pub fn cancel(&mut self, number: usize) {
         self.tracks.retain(|t| t.number != number);
     }
@@ -313,6 +325,7 @@ impl Tracker {
             memory: 1,
             missed: 0,
             residual: Vec2::ZERO,
+            zones: None,
         });
         Ok(number)
     }
