@@ -140,6 +140,7 @@ impl Brilliance {
             tool: part(Part::ToolsRings, 255, 255, 255),
             target: part(Part::Arpa, 0, 225, 0),
             danger: part(Part::Arpa, 255, 60, 50),
+            lost: part(Part::Arpa, 90, 170, 255),
             alarm: dim(255, 30, 20),
             marker_1: part(Part::EblVrm, 0, 225, 0),
             marker_2: part(Part::EblVrm, 240, 50, 50),
@@ -174,6 +175,8 @@ pub struct Palette {
     pub target: Color32,
     /// Dangerous target.
     pub danger: Color32,
+    /// Radio target that has fallen silent.
+    pub lost: Color32,
     /// Alarm message.
     pub alarm: Color32,
     /// First bearing line and range marker.

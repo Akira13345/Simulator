@@ -1,7 +1,7 @@
 use eframe::egui::{Event, Key, Pos2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use radar::{Band, Presentation, Pulse};
+use radar::{Band, Presentation, Pulse, TargetId};
 use sim::Vec2;
 use sim::geo::{KNOT, NM};
 
@@ -22,8 +22,10 @@ fn standby() -> Test {
     h
 }
 
+/// Radar transmitting, without the data received by radio.
 fn transmitting() -> Test {
     let mut h = standby();
+    h.state_mut().radar.ais.on = false;
     click(&mut h, "TRANSMIT");
     h
 }
@@ -508,13 +510,13 @@ fn a_click_acquires_a_target_and_shows_its_data() {
     acquire(&mut h, "Rattrapé");
     acquire(&mut h, "Pêcheur");
     assert_eq!(h.state().radar.tracker.tracks().len(), 2);
-    assert_eq!(screen(&h).arpa.selected, Some(2));
+    assert_eq!(screen(&h).arpa.selected, Some(TargetId::Track(2)));
     sail(&mut h, 10.0);
     screenshot(&mut h, "acquired");
     sail(&mut h, 110.0);
     acquire(&mut h, "Rattrapé");
     assert_eq!(h.state().radar.tracker.tracks().len(), 2, "only selected");
-    assert_eq!(screen(&h).arpa.selected, Some(1));
+    assert_eq!(screen(&h).arpa.selected, Some(TargetId::Track(1)));
     screenshot(&mut h, "tracked");
 
     let at = over_target(&h, "Pêcheur");
@@ -593,7 +595,7 @@ fn guard_zones_are_edited_with_the_mouse() {
     sail(&mut h, 60.0);
     screenshot(&mut h, "zone_alarm");
     let alarms = &h.state().radar.alarms;
-    assert!(alarms.has(radar::AlarmKind::ZoneEntry, Some(1)));
+    assert!(alarms.has(radar::AlarmKind::ZoneEntry, Some(TargetId::Track(1))));
 }
 
 #[test]
@@ -613,7 +615,7 @@ fn alarms_are_acknowledged_and_listed() {
     right_click(&mut h, "ALARMS");
     screenshot(&mut h, "alarm_list");
     click(&mut h, "menu CPA/TCPA 1");
-    assert_eq!(screen(&h).arpa.selected, Some(1));
+    assert_eq!(screen(&h).arpa.selected, Some(TargetId::Track(1)));
 }
 
 #[test]
@@ -682,4 +684,56 @@ fn past_positions_are_chosen_in_the_arpa_menu() {
     assert_eq!(screen(&h).arpa.past_interval, 3);
     click(&mut h, "PAST POSN");
     assert!(!screen(&h).arpa.past);
+}
+
+#[test]
+fn ais_targets_are_woken_up_then_plotted() {
+    let mut h = transmitting();
+    h.state_mut().radar.ais.on = true;
+    h.state_mut().radar.limits.cpa = 0.0;
+    h.state_mut().radar.settings.set_range_index(7);
+    sail(&mut h, 15.0);
+    assert_eq!(h.state().radar.ais.targets().len(), 3, "not the fisherman");
+    screenshot(&mut h, "ais_asleep");
+    acquire(&mut h, "Traversier");
+    let Some(TargetId::Ais(number)) = screen(&h).arpa.selected else {
+        panic!("the first click is for the radio target");
+    };
+    let target = h.state().radar.ais.get(number).expect("it is heard");
+    assert!(target.active);
+    screenshot(&mut h, "ais_awake");
+    click(&mut h, "TARGET DATA");
+    screenshot(&mut h, "ais_identity");
+
+    // Next clicks acquire the echo, then go back and forth.
+    acquire(&mut h, "Traversier");
+    assert_eq!(screen(&h).arpa.selected, Some(TargetId::Track(1)));
+    acquire(&mut h, "Traversier");
+    assert_eq!(screen(&h).arpa.selected, Some(TargetId::Ais(number)));
+
+    let silent = h.state_mut().world.targets.iter_mut();
+    silent.for_each(|target| target.ais = None);
+    sail(&mut h, 75.0);
+    screenshot(&mut h, "ais_lost");
+    assert!(h.state().radar.ais.targets()[0].is_lost());
+    click(&mut h, "ARPA");
+    click(&mut h, "AIS DATA");
+    assert!(h.state().radar.ais.targets().is_empty());
+}
+
+#[test]
+fn a_dangerous_ais_target_raises_an_alarm() {
+    let mut h = transmitting();
+    h.state_mut().radar.ais.on = true;
+    h.state_mut().radar.limits.tcpa = 3600.0;
+    h.state_mut().radar.settings.set_range_index(7);
+    sail(&mut h, 15.0);
+    screenshot(&mut h, "ais_danger");
+    let alarm = h
+        .state()
+        .radar
+        .alarms
+        .pending()
+        .expect("two ships are close");
+    assert!(matches!(alarm.target, Some(TargetId::Ais(_))));
 }

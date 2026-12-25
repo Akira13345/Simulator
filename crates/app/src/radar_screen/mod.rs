@@ -1,5 +1,6 @@
 //! Radar screen, laid out like a BridgeMaster E.
 
+mod ais;
 mod arpa;
 mod canvas;
 mod gpu;

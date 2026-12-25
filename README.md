@@ -40,6 +40,11 @@ limites de CPA et de TCPA sont dans ARPA, puis LIMITS & SETTINGS.
 Avant de manœuvrer, la touche TRIAL montre l'effet d'un changement de cap ou de
 vitesse sur les vecteurs, sans toucher au navire.
 
+Les triangles sont les navires reçus par AIS. Un premier clic active le triangle,
+un deuxième acquiert l'écho radar en dessous, les suivants passent de l'un à
+l'autre. Un clic sur le panneau de la cible affiche son identité. Pour s'exercer
+au radar seul, couper AIS DATA dans le menu ARPA.
+
 ## Avancement
 
 Le projet avance par étapes, suivies dans les

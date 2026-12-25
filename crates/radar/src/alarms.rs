@@ -18,11 +18,20 @@ pub enum AlarmKind {
     TracksFull,
 }
 
+/// A target, by its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TargetId {
+    /// Followed by the radar.
+    Track(usize),
+    /// Heard on the radio.
+    Ais(usize),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Alarm {
     pub kind: AlarmKind,
-    /// Number of the target concerned.
-    pub target: Option<usize>,
+    /// Target concerned.
+    pub target: Option<TargetId>,
     pub acknowledged: bool,
 }
 
@@ -101,7 +110,7 @@ impl Alarms {
     }
 
     /// Alarm to show on a target: a new one comes before the others.
-    pub fn of(&self, target: usize) -> Option<Alarm> {
+    pub fn of(&self, target: TargetId) -> Option<Alarm> {
         self.list
             .iter()
             .copied()
@@ -109,7 +118,7 @@ impl Alarms {
             .min_by_key(|a| (a.acknowledged, a.kind))
     }
 
-    pub fn has(&self, kind: AlarmKind, target: Option<usize>) -> bool {
+    pub fn has(&self, kind: AlarmKind, target: Option<TargetId>) -> bool {
         self.list
             .iter()
             .any(|a| (a.kind, a.target) == (kind, target))
@@ -128,7 +137,7 @@ impl Alarms {
         }
     }
 
-    pub(crate) fn raise(&mut self, kind: AlarmKind, target: Option<usize>) {
+    pub(crate) fn raise(&mut self, kind: AlarmKind, target: Option<TargetId>) {
         if self.has(kind, target) {
             return;
         }
@@ -142,7 +151,7 @@ impl Alarms {
     }
 
     /// Raises an alarm or removes it, depending on its cause.
-    pub(crate) fn set(&mut self, kind: AlarmKind, target: Option<usize>, active: bool) {
+    pub(crate) fn set(&mut self, kind: AlarmKind, target: Option<TargetId>, active: bool) {
         if active {
             self.raise(kind, target);
         } else {
@@ -151,7 +160,7 @@ impl Alarms {
     }
 
     /// Forgets the alarms of targets that are no longer followed.
-    pub(crate) fn keep_targets(&mut self, is_followed: impl Fn(usize) -> bool) {
+    pub(crate) fn keep_targets(&mut self, is_followed: impl Fn(TargetId) -> bool) {
         self.list.retain(|a| a.target.is_none_or(&is_followed));
     }
 
@@ -162,16 +171,17 @@ impl Alarms {
 
 #[cfg(test)]
 mod tests {
+    use super::TargetId::Track;
     use super::*;
     use sim::Vec2;
 
     #[test]
     fn alarms_are_acknowledged_by_importance() {
         let mut alarms = Alarms::default();
-        alarms.raise(AlarmKind::LostTarget, Some(1));
-        alarms.raise(AlarmKind::Approach, Some(3));
-        alarms.raise(AlarmKind::Approach, Some(3));
-        alarms.raise(AlarmKind::ZoneEntry, Some(2));
+        alarms.raise(AlarmKind::LostTarget, Some(Track(1)));
+        alarms.raise(AlarmKind::Approach, Some(Track(3)));
+        alarms.raise(AlarmKind::Approach, Some(Track(3)));
+        alarms.raise(AlarmKind::ZoneEntry, Some(Track(2)));
         assert_eq!(alarms.raised(), 3, "the same alarm is raised once");
         let mut order = Vec::new();
         while let Some(alarm) = alarms.pending() {
@@ -187,18 +197,18 @@ mod tests {
             ]
         );
         assert_eq!(alarms.acknowledged().count(), 2, "the entry is over");
-        alarms.set(AlarmKind::Approach, Some(3), false);
-        alarms.keep_targets(|number| number != 1);
+        alarms.set(AlarmKind::Approach, Some(Track(3)), false);
+        alarms.keep_targets(|target| target != Track(1));
         assert_eq!(alarms.acknowledged().count(), 0);
     }
 
     #[test]
     fn a_new_alarm_hides_an_acknowledged_one_on_the_target() {
         let mut alarms = Alarms::default();
-        alarms.raise(AlarmKind::Approach, Some(1));
+        alarms.raise(AlarmKind::Approach, Some(Track(1)));
         alarms.acknowledge();
-        alarms.raise(AlarmKind::LostTarget, Some(1));
-        let shown = alarms.of(1).map(|a| a.kind);
+        alarms.raise(AlarmKind::LostTarget, Some(Track(1)));
+        let shown = alarms.of(Track(1)).map(|a| a.kind);
         assert_eq!(shown, Some(AlarmKind::LostTarget));
     }
 
