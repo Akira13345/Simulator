@@ -110,7 +110,7 @@ fn transceiver_is_chosen_in_standby_only() {
 fn gain_bar_follows_the_mouse_until_the_next_click() {
     let mut h = transmitting();
     let bar = h.get_by_label("GAIN").rect();
-    let gain = |h: &Test| h.state().radar.settings.gain;
+    let gain = |h: &Test| h.state().radar.settings.gain();
     click(&mut h, "GAIN");
     let at = |part: f32| bar.left_center() + bar.width() * part * eframe::egui::Vec2::X;
     h.hover_at(at(0.7));
@@ -272,4 +272,49 @@ fn manual_speed_follows_the_mouse() {
     h.run();
     let speed = h.state().radar.speed.manual / KNOT;
     assert!((5.0..12.0).contains(&speed), "{speed}");
+}
+
+/// Clicks a bar, moves the mouse to a part of its width, clicks again.
+fn set_bar(h: &mut Test, name: &str, part: f32) {
+    let bar = h.get_by_label(name).rect();
+    let at = bar.left_center() + eframe::egui::vec2(bar.width() * part, 0.0);
+    click(h, name);
+    h.hover_at(at);
+    h.run();
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run();
+}
+
+#[test]
+fn clutter_is_adjusted_by_hand_or_automatically() {
+    let mut h = transmitting();
+    let is_lit = |p: [u8; 4]| p[0] > 90 && p[1] > 90 && p[2] < 130;
+    set_bar(&mut h, "SEA", 0.02);
+    screenshot(&mut h, "clutter_raw");
+    let raw = count(&mut h, is_lit);
+    set_bar(&mut h, "SEA", 0.4);
+    set_bar(&mut h, "RAIN", 0.6);
+    screenshot(&mut h, "clutter_set");
+    let set = count(&mut h, is_lit);
+    assert!(set < raw / 3, "{set} against {raw}");
+
+    click(&mut h, "ANTI-CLUTTER");
+    assert!(h.query_by_label("SEA").is_none(), "not adjustable");
+    screenshot(&mut h, "clutter_auto");
+    let auto = count(&mut h, is_lit);
+    assert!(auto < raw / 3, "{auto} against {raw}");
+}
+
+#[test]
+fn tuning_is_automatic_until_changed() {
+    let mut h = transmitting();
+    assert!(h.query_by_label("TUNE").is_none());
+    click(&mut h, "TUNING");
+    let before = h.state().radar.settings.tuning;
+    let at = h.get_by_label("TUNE").rect().center();
+    click(&mut h, "TUNE");
+    h.hover_at(at + eframe::egui::vec2(40.0, 0.0));
+    h.run();
+    assert!(h.state().radar.settings.tuning > before + 0.05);
 }

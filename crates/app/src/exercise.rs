@@ -3,9 +3,12 @@
 use std::collections::VecDeque;
 
 use sim::geo::{KNOT, LatLon, LocalFrame, NM};
-use sim::{EngineOrder, OwnShip, Plan, ShipModel, Target, Vec2, VesselKind, World};
+use sim::{
+    EngineOrder, Environment, OwnShip, Plan, ShipModel, Shower, Target, Vec2, VesselKind, World,
+};
 
-/// Open sea west of Brittany, with one target for each kind of encounter.
+/// Open sea west of Brittany, with one target for each kind of encounter, a
+/// fresh south-westerly breeze and a shower to port.
 pub fn open_sea(model: ShipModel) -> World {
     let frame = LocalFrame::new(LatLon {
         lat: 48.0,
@@ -13,6 +16,16 @@ pub fn open_sea(model: ShipModel) -> World {
     });
     let own = OwnShip::new(model, Vec2::ZERO, 0.0, EngineOrder::HalfAhead);
     let mut world = World::new(frame, own);
+    world.environment = Environment {
+        wind_from: 240f64.to_radians(),
+        wind_speed: 16.0 * KNOT,
+        ..Environment::default()
+    };
+    world.showers = vec![Shower {
+        position: Vec2::new(-4.5 * NM, 0.5 * NM),
+        radius: 1.3 * NM,
+        rate: 20.0,
+    }];
 
     let heading = |degrees: f64| Plan::Heading(degrees.to_radians());
     let at = |east: f64, north: f64| Vec2::new(east * NM, north * NM);

@@ -77,6 +77,20 @@ impl Pulse {
     }
 }
 
+/// Who adjusts the rain and sea controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AntiClutter {
+    Manual,
+    Automatic,
+}
+
+/// Shortest range scale with enhanced video, in nautical miles.
+const ENHANCE_FROM: f64 = 0.75;
+/// Tuning error that costs 3 dB; the control goes from 0 to 1.
+const TUNING_WIDTH: f64 = 0.06;
+/// Most sensitivity lost by a badly tuned receiver, in dB.
+const WORST_TUNING: f64 = 40.0;
+
 /// Everything the operator can set that changes the picture itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -86,8 +100,18 @@ pub struct Settings {
     /// Position in [`RANGE_SCALES`].
     range: usize,
     pulse: Pulse,
-    /// Receiver gain, from 0 to 1.
-    pub gain: f64,
+    pub anti_clutter: AntiClutter,
+    /// Receiver gains from 0 to 1, for each way of removing the clutter.
+    gains: [f64; 2],
+    /// Sea clutter control, from 0 to 1.
+    pub sea: f64,
+    /// Rain clutter control, from 0 to 1.
+    pub rain: f64,
+    /// Automatic frequency control.
+    pub afc: bool,
+    /// Manual tuning control, from 0 to 1.
+    pub tuning: f64,
+    enhanced: bool,
 }
 
 impl Default for Settings {
@@ -97,7 +121,13 @@ impl Default for Settings {
             band: Band::X,
             range: 6,
             pulse: Pulse::Medium,
-            gain: 0.5,
+            anti_clutter: AntiClutter::Manual,
+            gains: [0.5; 2],
+            sea: 0.3,
+            rain: 0.0,
+            afc: true,
+            tuning: 0.5,
+            enhanced: false,
         }
     }
 }
@@ -129,6 +159,43 @@ impl Settings {
         }
     }
 
+    /// Receiver gain, from 0 to 1.
+    pub fn gain(&self) -> f64 {
+        self.gains[self.anti_clutter as usize]
+    }
+
+    pub fn set_gain(&mut self, gain: f64) {
+        self.gains[self.anti_clutter as usize] = gain;
+    }
+
+    pub fn is_enhanced(&self) -> bool {
+        self.enhanced && self.range_scale() >= ENHANCE_FROM
+    }
+
+    /// Switches the enhanced video, not available on the shortest scales.
+    pub fn toggle_enhanced(&mut self) {
+        self.enhanced = !self.is_enhanced() && self.range_scale() >= ENHANCE_FROM;
+    }
+
+    /// Sensitivity lost by the tuning at some time of the exercise, in dB.
+    pub fn tuning_loss(&self, time: f64) -> f64 {
+        if self.afc {
+            return 0.0;
+        }
+        // The transmitter drifts slowly, and not alike on both bands.
+        let centre = match self.band {
+            Band::X => 0.63,
+            Band::S => 0.41,
+        };
+        let best = centre + 0.08 * (time / 700.0).sin();
+        (3.0 * ((self.tuning - best) / TUNING_WIDTH).powi(2)).min(WORST_TUNING)
+    }
+
+    /// Level of the tuning indicator, from 0 to 1.
+    pub fn tuning_level(&self, time: f64) -> f64 {
+        0.95 * (1.0 - self.tuning_loss(time) / WORST_TUNING)
+    }
+
     pub fn pulse(&self) -> Pulse {
         self.pulse
     }
@@ -144,6 +211,37 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gain_is_kept_for_each_mode() {
+        let mut s = Settings::default();
+        s.set_gain(0.7);
+        s.anti_clutter = AntiClutter::Automatic;
+        assert_eq!(s.gain(), 0.5);
+        s.set_gain(0.4);
+        s.anti_clutter = AntiClutter::Manual;
+        assert_eq!(s.gain(), 0.7);
+    }
+
+    #[test]
+    fn enhanced_video_needs_a_long_enough_scale() {
+        let mut s = Settings::default();
+        s.toggle_enhanced();
+        assert!(s.is_enhanced());
+        s.set_range_index(2);
+        assert!(!s.is_enhanced());
+    }
+
+    #[test]
+    fn manual_tuning_has_one_best_setting() {
+        let mut s = Settings::default();
+        assert_eq!(s.tuning_loss(0.0), 0.0);
+        s.afc = false;
+        s.tuning = 0.63;
+        assert!(s.tuning_loss(0.0) < 0.1);
+        s.tuning = 0.3;
+        assert!(s.tuning_loss(0.0) > 30.0);
+    }
 
     #[test]
     fn pulse_follows_the_range_scale() {
