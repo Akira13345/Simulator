@@ -4,7 +4,10 @@ use eframe::egui::{self, Key};
 use sim::ship::MAX_RUDDER;
 use sim::{ShipModel, SteeringMode, World};
 
-use crate::{conning, exercise, plan_view};
+use radar::Scanner;
+
+use crate::radar_screen::RadarScreen;
+use crate::{conning, exercise, plan_view, session_bar};
 
 /// Speeds at which an exercise can be played.
 pub const RATES: [u32; 4] = [1, 2, 5, 10];
@@ -12,7 +15,17 @@ pub const RATES: [u32; 4] = [1, 2, 5, 10];
 const LONGEST_FRAME: f64 = 0.25;
 const RUDDER_STEP: f64 = 5.0 * std::f64::consts::PI / 180.0;
 
+/// Screens the user can switch between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Conning,
+    Radar,
+}
+
 pub struct Simulator {
+    pub screen: Screen,
+    pub radar: Scanner,
+    radar_screen: RadarScreen,
     pub world: World,
     pub paused: bool,
     pub rate: u32,
@@ -23,6 +36,9 @@ pub struct Simulator {
 impl Default for Simulator {
     fn default() -> Self {
         Self {
+            screen: Screen::Conning,
+            radar: Scanner::default(),
+            radar_screen: RadarScreen::default(),
             world: exercise::open_sea(ShipModel::Container),
             paused: false,
             rate: 1,
@@ -38,6 +54,7 @@ impl Simulator {
             self.world
                 .advance(elapsed.min(LONGEST_FRAME) * f64::from(self.rate));
         }
+        self.radar.update(&self.world);
     }
 
     /// Starts the exercise again with the given ship.
@@ -47,7 +64,11 @@ impl Simulator {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.shortcuts(ui);
-        conning::show(self, ui);
+        session_bar::show(self, ui);
+        match self.screen {
+            Screen::Conning => conning::show(self, ui),
+            Screen::Radar => self.radar_screen.show(&self.world, &mut self.radar, ui),
+        }
     }
 
     fn shortcuts(&mut self, ui: &egui::Ui) {
@@ -56,6 +77,12 @@ impl Simulator {
             return;
         }
         let pressed = |key| ui.input(|i| i.key_pressed(key));
+        if pressed(Key::C) {
+            self.screen = Screen::Conning;
+        }
+        if pressed(Key::R) {
+            self.screen = Screen::Radar;
+        }
         let own = &mut self.world.own;
         if pressed(Key::ArrowUp) {
             own.engine = own.engine.shifted(1);
@@ -107,13 +134,18 @@ impl Simulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
     use egui_kittest::{Harness, kittest::Queryable};
     use sim::EngineOrder;
 
     fn harness(simulator: Simulator) -> Harness<'static, Simulator> {
+        let options = eframe::egui_wgpu::RendererOptions::PREDICTABLE;
+        let state = create_render_state(default_wgpu_setup(), options);
+        crate::radar_screen::install(&state);
         Harness::builder()
             .with_size([1280.0, 800.0])
-            .wgpu()
+            .with_pixels_per_point(2.0)
+            .renderer(WgpuTestRenderer::from_render_state(state))
             .build_ui_state(|ui, sim: &mut Simulator| sim.ui(ui), simulator)
     }
 
@@ -206,5 +238,22 @@ mod tests {
         h.run();
         assert!(h.state().world.own.heading() > 0.5);
         screenshot(&mut h, "turn");
+    }
+    #[test]
+    fn radar_screen_shows_echoes_over_a_blue_sea() {
+        let mut h = harness(Simulator::default());
+        h.get_by_label("Radar").click();
+        h.run();
+        assert_eq!(h.state().screen, Screen::Radar);
+        h.state_mut().advance(0.0);
+        h.run();
+        screenshot(&mut h, "radar");
+
+        let image = h.render().expect("the screen can be drawn");
+        let count = |wanted: fn(&[u8; 4]) -> bool| image.pixels().filter(|p| wanted(&p.0)).count();
+        let sea = count(|p| p[2] > 80 && p[0] < 40);
+        let echoes = count(|p| p[0] > 200 && p[1] > 200 && p[2] < 130);
+        assert!(sea > 500_000, "{sea} blue pixels");
+        assert!(echoes > 100, "{echoes} bright pixels");
     }
 }

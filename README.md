@@ -16,6 +16,7 @@ cargo run --release
 
 | Touche | Action |
 |---|---|
+| C, R | Écran de conduite, écran radar |
 | ↑ ↓ | Télégraphe machine |
 | ← → | Barre, par pas de 5° |
 | X | Barre à zéro |

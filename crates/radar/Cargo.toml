@@ -1,0 +1,9 @@
+[package]
+name = "radar"
+description = "Radar signal simulation, free of any display code"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+sim = { path = "../sim" }

@@ -43,6 +43,8 @@ pub struct Particulars {
     pub length: f64,
     pub beam: f64,
     pub draught: f64,
+    /// Height of the radar antenna above the water.
+    pub antenna_height: f64,
     /// Speed at full ahead in calm water.
     pub full_speed: f64,
     pub full_rpm: f64,
@@ -75,6 +77,7 @@ impl ShipModel {
                 length: 300.0,
                 beam: 40.0,
                 draught: 13.0,
+                antenna_height: 50.0,
                 full_speed: 22.0 * KNOT,
                 full_rpm: 100.0,
                 turning_diameter: 3.6,
@@ -91,6 +94,7 @@ impl ShipModel {
                 length: 225.0,
                 beam: 32.0,
                 draught: 14.0,
+                antenna_height: 38.0,
                 full_speed: 14.5 * KNOT,
                 full_rpm: 90.0,
                 turning_diameter: 2.9,
@@ -107,6 +111,7 @@ impl ShipModel {
                 length: 185.0,
                 beam: 28.0,
                 draught: 6.5,
+                antenna_height: 35.0,
                 full_speed: 24.0 * KNOT,
                 full_rpm: 140.0,
                 turning_diameter: 3.0,
