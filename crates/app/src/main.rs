@@ -4,6 +4,8 @@ mod conning;
 mod exercise;
 mod format;
 mod plan_view;
+mod radar_screen;
+mod session_bar;
 mod simulator;
 
 use eframe::egui;
@@ -37,6 +39,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
+            if let Some(state) = &cc.wgpu_render_state {
+                radar_screen::install(state);
+            }
             Ok(Box::new(App {
                 simulator: Simulator::default(),
             }))
