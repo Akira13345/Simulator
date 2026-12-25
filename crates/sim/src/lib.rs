@@ -6,10 +6,16 @@
 //! Conventions: `x` points east, `y` points north, headings turn clockwise
 //! from true north.
 
+pub mod cpa;
 pub mod environment;
 pub mod geo;
 pub mod ship;
+pub mod target;
+pub mod world;
 
+pub use cpa::Approach;
 pub use environment::Environment;
 pub use geo::Vec2;
 pub use ship::{EngineOrder, OwnShip, ShipModel, SteeringMode};
+pub use target::{Plan, Target, VesselKind};
+pub use world::World;
