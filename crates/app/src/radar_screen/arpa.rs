@@ -21,6 +21,16 @@ const SHORTEST_REACH: f64 = 250.0;
 const VECTOR_TIMEOUT: f64 = 30.0;
 /// Most acknowledged alarms listed.
 const MOST_LISTED: usize = 6;
+/// Times that can separate past positions, in seconds.
+pub const PAST_INTERVALS: [(&str, f64); 7] = [
+    ("15 SEC", 15.0),
+    ("30 SEC", 30.0),
+    ("1 MIN", 60.0),
+    ("2 MIN", 120.0),
+    ("4 MIN", 240.0),
+    ("8 MIN", 480.0),
+    ("16 MIN", 960.0),
+];
 /// Sound of a new alarm.
 const BUZZER: &str = "/System/Library/Sounds/Ping.aiff";
 /// Longest vectors, in minutes. Data beyond this are not shown either.
@@ -36,6 +46,10 @@ pub struct Arpa {
     pub true_vectors: bool,
     /// Movement shown by the vectors, in minutes.
     pub vector_time: f64,
+    /// Dots are drawn where the targets were.
+    pub past: bool,
+    /// Time between the dots, among [`PAST_INTERVALS`].
+    pub past_interval: usize,
     /// Number of the target whose data are shown.
     pub selected: Option<usize>,
     /// Vectors go back by themselves to the kind that suits the motion.
@@ -55,6 +69,8 @@ impl Default for Arpa {
             numbers: true,
             true_vectors: false,
             vector_time: 6.0,
+            past: false,
+            past_interval: 2,
             selected: None,
             vector_timeout: false,
             mismatch_since: None,
@@ -131,8 +147,14 @@ impl RadarScreen {
         let red = Stroke::new(1.3, c.palette.danger);
         let lit = blink(c);
         let own = radar.speed.velocity(world);
+        let seconds = self.arpa.vector_time * 60.0;
+        let trial = Some(&radar.trial).filter(|trial| trial.is_running());
         if self.arpa.true_vectors {
-            self.draw_vector(c, chart, Vec2::ZERO, own, green);
+            let path = match trial {
+                Some(trial) => trial.own_path(own, seconds),
+                None => [own * seconds; 2],
+            };
+            draw_vector(c, chart, Vec2::ZERO, path, green);
         }
         for track in radar.tracker.tracks() {
             let contact = radar.contact(track, world);
@@ -143,12 +165,24 @@ impl RadarScreen {
                 .any(|&kind| radar.alarms.has(kind, Some(track.number())));
             let stroke = if is_danger { red } else { green };
             if track.is_settled() {
-                let velocity = if self.arpa.true_vectors {
-                    contact.velocity
-                } else {
-                    contact.relative
+                let from = contact.position;
+                let path = match trial {
+                    _ if self.arpa.true_vectors => [from + contact.velocity * seconds; 2],
+                    Some(trial) => trial.relative_path(&contact, seconds),
+                    None => [from + contact.relative * seconds; 2],
                 };
-                self.draw_vector(c, chart, contact.position, velocity, stroke);
+                draw_vector(c, chart, from, path, stroke);
+            }
+            if self.arpa.past {
+                let interval = PAST_INTERVALS[self.arpa.past_interval].1;
+                for place in radar.past_positions(track, interval) {
+                    let at = chart.place(place);
+                    if video::inside(at) {
+                        let radius = 2.2 * c.scale();
+                        c.painter()
+                            .circle_filled(c.to_screen(at), radius, stroke.color);
+                    }
+                }
             }
             if !video::inside(at) {
                 continue;
@@ -177,10 +211,12 @@ impl RadarScreen {
         }
     }
 
-    /// Movement expected during the vector time.
-    fn draw_vector(&self, c: &Canvas, chart: &Chart, from: Vec2, velocity: Vec2, stroke: Stroke) {
-        let to = from + velocity * (self.arpa.vector_time * 60.0);
-        video::segment(c, [chart.place(from), chart.place(to)], stroke, false);
+    pub(super) fn vectors_name(&self) -> &'static str {
+        if self.arpa.true_vectors {
+            "T VECTORS"
+        } else {
+            "R VECTORS"
+        }
     }
 
     /// Kind and length of the vectors.
@@ -195,12 +231,7 @@ impl RadarScreen {
             c.text_colour(clicks.hovered)
         };
         c.frame(r, colour);
-        let name = if self.arpa.true_vectors {
-            "T VECTORS"
-        } else {
-            "R VECTORS"
-        };
-        c.centred(r, name, 20.0, colour);
+        c.centred(r, self.vectors_name(), 20.0, colour);
         if clicks.left {
             self.arpa.true_vectors = !self.arpa.true_vectors;
         }
@@ -241,6 +272,15 @@ impl RadarScreen {
         let shown = if self.arpa.shown { "ON" } else { "OFF" };
         if c.line("ARPA DATA", line(0), shown, Keys::Left).left {
             self.arpa.shown = !self.arpa.shown;
+        }
+        let interval = PAST_INTERVALS[self.arpa.past_interval].0;
+        let past = if self.arpa.past { interval } else { "OFF" };
+        let clicks = c.line("PAST POSN", line(1), past, Keys::Both);
+        if clicks.left {
+            self.arpa.past = !self.arpa.past;
+        }
+        if clicks.right {
+            self.hold.open(Menu::PastPositions, c);
         }
         let numbers = if self.arpa.numbers { "NUMBER" } else { "OFF" };
         if c.line("TARGET ID", line(2), numbers, Keys::Left).left {
@@ -329,6 +369,16 @@ impl RadarScreen {
             Some(alarm) => self.arpa.selected = alarm.target.or(self.arpa.selected),
             None => self.arpa.buzzer = !self.arpa.buzzer,
         }
+    }
+}
+
+/// Movement expected during the vector time, in two parts when own ship would
+/// manoeuvre in the meantime.
+fn draw_vector(c: &Canvas, chart: &Chart, from: Vec2, path: [Vec2; 2], stroke: Stroke) {
+    let [from, turn, end] = [from, path[0], path[1]].map(|place| chart.place(place));
+    video::segment(c, [from, turn], stroke, false);
+    if turn != end {
+        video::segment(c, [turn, end], stroke, false);
     }
 }
 

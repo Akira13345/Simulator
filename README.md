@@ -37,6 +37,9 @@ Les alarmes clignotent en rouge sous les marqueurs : un clic les acquitte. La
 touche AZ règle deux zones de garde, qui acquièrent seules ce qui y entre. Les
 limites de CPA et de TCPA sont dans ARPA, puis LIMITS & SETTINGS.
 
+Avant de manœuvrer, la touche TRIAL montre l'effet d'un changement de cap ou de
+vitesse sur les vecteurs, sans toucher au navire.
+
 ## Avancement
 
 Le projet avance par étapes, suivies dans les

@@ -7,6 +7,7 @@
 //! Tracks are kept in a frame that moves with the speed input. When that
 //! speed is wrong so are the true vectors, but not the closest approach.
 
+use std::collections::VecDeque;
 use std::f64::consts::TAU;
 use std::ops::Range;
 
@@ -24,6 +25,12 @@ pub const MOST_TRACKS: usize = 40;
 pub const CLOSEST: f64 = 0.25 * NM;
 /// Targets further than this are dropped.
 pub const FARTHEST: f64 = 40.0 * NM;
+/// Time between two past positions kept, in seconds.
+const PAST_STEP: f64 = 15.0;
+/// Past positions shown at most.
+const PAST_SHOWN: usize = 4;
+/// Longest time between two past positions shown, in seconds.
+pub const PAST_LONGEST: f64 = 960.0;
 /// Good plots needed before the vector is shown.
 const PLOTS_TO_SETTLE: u32 = 16;
 /// Turns of the antenna without an echo before a target is lost.
@@ -151,6 +158,17 @@ pub struct Track {
     residual: Vec2,
     /// Guard zones the target was in, once known.
     pub(crate) zones: Option<[bool; 2]>,
+    /// Latest past positions, the oldest first.
+    past: VecDeque<PastPosition>,
+}
+
+/// Where a target and own ship were, in the frame of the speed input.
+#[derive(Debug, Clone, Copy)]
+struct PastPosition {
+    /// Number of steps since the start of the exercise.
+    step: u64,
+    target: Vec2,
+    own: Vec2,
 }
 
 impl Track {
@@ -181,6 +199,35 @@ impl Track {
     /// Expected place at some time.
     pub(crate) fn place(&self, time: f64) -> Vec2 {
         self.position + self.velocity * (time - self.time)
+    }
+
+    /// Keeps the present place, when it is time to.
+    pub(crate) fn remember(&mut self, time: f64, own: Vec2) {
+        let step = (time / PAST_STEP) as u64;
+        let is_known = self.past.back().is_some_and(|last| last.step == step);
+        if is_known || self.plots == 0 || self.is_lost() {
+            return;
+        }
+        self.past.push_back(PastPosition {
+            step,
+            target: self.place(time),
+            own,
+        });
+        let longest = (PAST_LONGEST / PAST_STEP) as u64 * PAST_SHOWN as u64;
+        self.past.retain(|past| past.step + longest > step);
+    }
+
+    /// Latest past positions from own ship, separated by a number of seconds.
+    /// They show the movement over the water or the ground when given own
+    /// ship's present place, and the relative movement otherwise.
+    pub(crate) fn past(&self, interval: f64, own: Option<Vec2>) -> impl Iterator<Item = Vec2> {
+        let steps = ((interval / PAST_STEP) as u64).max(1);
+        self.past
+            .iter()
+            .rev()
+            .filter(move |past| past.step % steps == 0)
+            .take(PAST_SHOWN)
+            .map(move |past| past.target - own.unwrap_or(past.own))
     }
 
     /// Takes a new plot into account, measured in the same frame.
@@ -326,6 +373,7 @@ impl Tracker {
             missed: 0,
             residual: Vec2::ZERO,
             zones: None,
+            past: VecDeque::new(),
         });
         Ok(number)
     }

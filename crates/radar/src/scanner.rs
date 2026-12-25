@@ -15,6 +15,7 @@ use crate::settings::Settings;
 use crate::speed::SpeedInput;
 use crate::tracker::{self, Plot, Refusal, Track, Tracker};
 use crate::trails::Trails;
+use crate::trial::Trial;
 use crate::view::{Motion, View};
 use crate::zones::GuardZone;
 
@@ -73,6 +74,7 @@ pub struct Scanner {
     pub tracker: Tracker,
     pub alarms: Alarms,
     pub limits: Limits,
+    pub trial: Trial,
     pub zones: [GuardZone; 2],
     /// Targets that are no longer a danger are dropped.
     pub autodrop: bool,
@@ -108,6 +110,7 @@ impl Default for Scanner {
             tracker: Tracker::default(),
             alarms: Alarms::default(),
             limits: Limits::default(),
+            trial: Trial::default(),
             zones: [GuardZone::ahead(4.0, 1.0), GuardZone::ahead(2.0, 1.0)],
             autodrop: false,
             suspects: Vec::new(),
@@ -149,7 +152,9 @@ impl Scanner {
             self.tracker.cancel_all();
             self.alarms.clear();
             self.suspects.clear();
+            self.trial.run(false);
         }
+        self.trial.advance(elapsed);
 
         if retuned || (changed && elapsed == 0.0) || elapsed < 0.0 {
             self.repaint(world);
@@ -221,6 +226,13 @@ impl Scanner {
         track.contact(self.time, self.travelled, self.speed.velocity(world))
     }
 
+    /// Up to four past positions of a target from own ship, `interval` seconds
+    /// apart. They show the same kind of movement as the trails.
+    pub fn past_positions(&self, track: &Track, interval: f64) -> impl Iterator<Item = Vec2> {
+        let own = self.trails.are_true().then_some(self.travelled);
+        track.past(interval, own)
+    }
+
     /// Follows the targets in the sector just painted.
     fn track(&mut self, world: &World, spokes: Range<u64>, points: &[EchoPoint]) {
         let watching = self.zones.iter().any(|zone| zone.on);
@@ -272,6 +284,7 @@ impl Scanner {
         let own_velocity = self.speed.velocity(world);
         let mut dropped = Vec::new();
         for track in self.tracker.tracks_mut() {
+            track.remember(self.time, self.travelled);
             let contact = track.contact(self.time, self.travelled, own_velocity);
             let target = Some(track.number());
             let alarms = &mut self.alarms;
@@ -975,5 +988,37 @@ mod tests {
         scanner.autodrop = true;
         scanner.update(&w);
         assert!(scanner.tracker.tracks().is_empty());
+    }
+
+    #[test]
+    fn past_positions_follow_the_motion() {
+        let mut w = under_way(vec![moving(VesselKind::Tanker, (1.0, 5.0), 90.0, 10.0)]);
+        let mut scanner = transmitting();
+        scanner
+            .view
+            .select_presentation(crate::Presentation::NorthUp, 0.0);
+        scanner.update(&w);
+        let place = w.targets[0].position();
+        scanner.acquire(place, 300.0).expect("it can be acquired");
+        let dots = |scanner: &Scanner, interval: f64| -> Vec<Vec2> {
+            let track = &scanner.tracker.tracks()[0];
+            scanner.past_positions(track, interval).collect()
+        };
+        run(&mut scanner, &mut w, 100.0);
+        assert_eq!(dots(&scanner, 60.0).len(), 2, "they build up");
+        run(&mut scanner, &mut w, 330.0);
+        // From one minute to the next, a ship at 10 knots covers 309 m.
+        let step = |scanner: &Scanner| {
+            let dots = dots(scanner, 60.0);
+            assert_eq!(dots.len(), 4);
+            dots[0] - dots[1]
+        };
+        scanner.view.select_motion(Motion::TrueTrails);
+        scanner.update(&w);
+        assert!((step(&scanner) - Vec2::new(309.0, 0.0)).length() < 60.0);
+        scanner.view.select_motion(Motion::RelativeTrails);
+        scanner.update(&w);
+        let own = w.own.velocity() * 60.0;
+        assert!((step(&scanner) - (Vec2::new(309.0, 0.0) - own)).length() < 60.0);
     }
 }

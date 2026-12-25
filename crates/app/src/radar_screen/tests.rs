@@ -632,3 +632,54 @@ fn limits_are_typed_in() {
     click(&mut h, "EXIT LIMITS");
     assert_eq!(screen(&h).page, Page::Arpa);
 }
+
+#[test]
+fn trial_manoeuvre_bends_the_vectors() {
+    let mut h = transmitting();
+    h.state_mut().radar.settings.set_range_index(7);
+    h.run();
+    acquire(&mut h, "Opposé");
+    sail(&mut h, 60.0);
+    click(&mut h, "TRIAL");
+    assert!((h.state().radar.trial.speed / KNOT - 14.3).abs() < 0.3);
+    right_click(&mut h, "TRIAL CSE");
+    h.event(Event::Text("40".to_owned()));
+    h.key_press(Key::Enter);
+    h.run();
+    right_click(&mut h, "TRIAL VECTOR TIME");
+    h.event(Event::Text("15".to_owned()));
+    h.key_press(Key::Enter);
+    h.run();
+    click(&mut h, "RUNNING");
+    screenshot(&mut h, "trial_relative");
+    click(&mut h, "TRIAL VECTORS");
+    screenshot(&mut h, "trial_true");
+    assert!(screen(&h).arpa.true_vectors);
+    let heading = h.state().world.own.heading();
+    sail(&mut h, 60.0);
+    assert!((h.state().radar.trial.time_left() - 120.0).abs() < 1.0);
+    assert!((h.state().world.own.heading() - heading).abs() < 0.01);
+    right_click(&mut h, "TRIAL");
+    assert_eq!(screen(&h).page, Page::None);
+    assert!(h.state().radar.trial.is_running());
+    sail(&mut h, 125.0);
+    assert!(!h.state().radar.trial.is_running());
+}
+
+#[test]
+fn past_positions_are_chosen_in_the_arpa_menu() {
+    let mut h = transmitting();
+    h.state_mut().radar.settings.set_range_index(7);
+    h.run();
+    acquire(&mut h, "Opposé");
+    sail(&mut h, 300.0);
+    click(&mut h, "ARPA");
+    click(&mut h, "PAST POSN");
+    assert!(screen(&h).arpa.past);
+    screenshot(&mut h, "past_positions");
+    right_click(&mut h, "PAST POSN");
+    click(&mut h, "menu 2 MIN");
+    assert_eq!(screen(&h).arpa.past_interval, 3);
+    click(&mut h, "PAST POSN");
+    assert!(!screen(&h).arpa.past);
+}
