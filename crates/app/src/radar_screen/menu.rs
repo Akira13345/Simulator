@@ -23,6 +23,7 @@ pub enum Menu {
     Speed,
     Trails,
     Centre,
+    Marker,
 }
 
 /// Value the mouse can be adjusting.
@@ -36,6 +37,11 @@ pub enum Value {
     ManualSpeed,
     Set,
     Drift,
+    /// Bearing line, then range marker, by number.
+    Ebl(usize),
+    Vrm(usize),
+    IndexRange,
+    IndexBearing,
 }
 
 /// How the mouse changes the value being adjusted.
