@@ -3,6 +3,8 @@
 mod conning;
 mod exercise;
 mod format;
+#[cfg(test)]
+mod monkey;
 mod plan_view;
 mod radar_screen;
 mod session_bar;
