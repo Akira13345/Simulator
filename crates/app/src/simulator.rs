@@ -6,6 +6,7 @@ use sim::{ShipModel, SteeringMode, World};
 
 use radar::Scanner;
 
+use crate::outside::OutsideView;
 use crate::radar_screen::RadarScreen;
 use crate::{conning, exercise, plan_view, session_bar};
 
@@ -18,6 +19,7 @@ const RUDDER_STEP: f64 = 5.0 * std::f64::consts::PI / 180.0;
 /// Screens the user can switch between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
+    Outside,
     Conning,
     Radar,
 }
@@ -26,6 +28,7 @@ pub struct Simulator {
     pub screen: Screen,
     pub radar: Scanner,
     pub radar_screen: RadarScreen,
+    pub outside: OutsideView,
     pub world: World,
     pub paused: bool,
     pub rate: u32,
@@ -39,6 +42,7 @@ impl Default for Simulator {
             screen: Screen::Conning,
             radar: Scanner::default(),
             radar_screen: RadarScreen::default(),
+            outside: OutsideView::default(),
             world: exercise::open_sea(ShipModel::Container),
             paused: false,
             rate: 1,
@@ -57,15 +61,19 @@ impl Simulator {
         self.radar.update(&self.world);
     }
 
-    /// Starts the exercise again with the given ship.
+    /// Starts the exercise again with the given ship, in the same weather and
+    /// at the same time of day.
     pub fn restart(&mut self, model: ShipModel) {
-        self.world = exercise::open_sea(model);
+        let previous = std::mem::replace(&mut self.world, exercise::open_sea(model));
+        self.world.environment = previous.environment;
+        self.world.start_time = previous.start_time;
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.shortcuts(ui);
         session_bar::show(self, ui);
         match self.screen {
+            Screen::Outside => self.outside.show(&mut self.world, self.rate, ui),
             Screen::Conning => conning::show(self, ui),
             Screen::Radar => {
                 if self.radar_screen.show(&self.world, &mut self.radar, ui) {
@@ -81,6 +89,9 @@ impl Simulator {
             return;
         }
         let pressed = |key| ui.input(|i| i.key_pressed(key));
+        if pressed(Key::V) {
+            self.screen = Screen::Outside;
+        }
         if pressed(Key::C) {
             self.screen = Screen::Conning;
         }

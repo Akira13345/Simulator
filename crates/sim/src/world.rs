@@ -4,6 +4,7 @@ use crate::cpa::Approach;
 use crate::environment::{Environment, Shower};
 use crate::geo::LocalFrame;
 use crate::ship::OwnShip;
+use crate::sun::{DAY, Sun};
 use crate::target::Target;
 
 /// Duration of one simulation step, in seconds.
@@ -19,6 +20,10 @@ pub struct World {
     pub own: OwnShip,
     pub targets: Vec<Target>,
     pub showers: Vec<Shower>,
+    /// Day of the exercise, counted from the 1st of January.
+    pub day: f64,
+    /// Time at the start, in seconds after midnight UTC.
+    pub start_time: f64,
     /// Steps already run; counting them keeps the clock free of rounding drift.
     steps: u64,
     /// Time received but not yet simulated.
@@ -33,6 +38,8 @@ impl World {
             own,
             targets: Vec::new(),
             showers: Vec::new(),
+            day: 100.0,
+            start_time: 10.0 * 3600.0,
             steps: 0,
             pending: 0.0,
         }
@@ -41,6 +48,17 @@ impl World {
     /// Simulated seconds since the start of the exercise.
     pub fn time(&self) -> f64 {
         self.steps as f64 * STEP
+    }
+
+    /// Time of day in seconds after midnight UTC.
+    pub fn time_of_day(&self) -> f64 {
+        (self.start_time + self.time()).rem_euclid(DAY)
+    }
+
+    /// Sun above own ship.
+    pub fn sun(&self) -> Sun {
+        let place = self.frame.to_geo(self.own.position());
+        Sun::new(place, self.day, self.time_of_day())
     }
 
     /// Advances by `seconds` of exercise time.
