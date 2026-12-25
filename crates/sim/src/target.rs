@@ -1,0 +1,232 @@
+//! Target ships. Their motion is simplified: they turn on a fixed radius and
+//! change speed steadily, which is all an observer on the bridge can notice.
+
+use std::collections::VecDeque;
+
+use crate::environment::Environment;
+use crate::geo::{NM, Vec2, wrap_pi, wrap_tau};
+
+/// Radius of a target's turns, in ship lengths.
+const TURN_RADIUS: f64 = 2.5;
+/// Speed gained or lost per second.
+const ACCELERATION: f64 = 0.02;
+/// A waypoint counts as reached at least this close.
+const WAYPOINT_RADIUS: f64 = 0.1 * NM;
+
+/// Types of vessel met at sea.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VesselKind {
+    Container,
+    Bulk,
+    Tanker,
+    Ferry,
+    Fishing,
+    Sailing,
+    Tug,
+}
+
+impl VesselKind {
+    /// Length and beam in metres.
+    pub fn dimensions(self) -> (f64, f64) {
+        match self {
+            Self::Container => (300.0, 40.0),
+            Self::Bulk => (225.0, 32.0),
+            Self::Tanker => (250.0, 44.0),
+            Self::Ferry => (185.0, 28.0),
+            Self::Fishing => (24.0, 7.0),
+            Self::Sailing => (12.0, 4.0),
+            Self::Tug => (32.0, 12.0),
+        }
+    }
+}
+
+/// What a target intends to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Plan {
+    /// Keep a true heading.
+    Heading(f64),
+    /// Sail through the waypoints, then keep the last heading.
+    Route(VecDeque<Vec2>),
+}
+
+/// A ship moved by the simulator.
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub name: String,
+    pub kind: VesselKind,
+    pub plan: Plan,
+    /// Speed through the water the target is aiming for.
+    pub ordered_speed: f64,
+    position: Vec2,
+    heading: f64,
+    speed: f64,
+    ground_velocity: Vec2,
+}
+
+impl Target {
+    /// Target already steady on its heading, or on its way to the first
+    /// waypoint of its route.
+    pub fn new(
+        name: impl Into<String>,
+        kind: VesselKind,
+        position: Vec2,
+        plan: Plan,
+        speed: f64,
+    ) -> Self {
+        let heading = match &plan {
+            Plan::Heading(heading) => *heading,
+            Plan::Route(points) => points
+                .front()
+                .map_or(0.0, |&point| (point - position).bearing()),
+        };
+        Self {
+            name: name.into(),
+            kind,
+            plan,
+            ordered_speed: speed,
+            position,
+            heading: wrap_tau(heading),
+            speed,
+            ground_velocity: Vec2::from_bearing(heading, speed),
+        }
+    }
+
+    pub fn position(&self) -> Vec2 {
+        self.position
+    }
+
+    pub fn heading(&self) -> f64 {
+        self.heading
+    }
+
+    /// Speed through the water.
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// Velocity over the ground.
+    pub fn velocity(&self) -> Vec2 {
+        self.ground_velocity
+    }
+
+    /// Moves the target forward by `dt` seconds.
+    pub fn step(&mut self, dt: f64, env: &Environment) {
+        let ordered = self.ordered_heading(env);
+        let radius = TURN_RADIUS * self.kind.dimensions().0;
+        let turn = self.speed.abs() / radius * dt;
+        let error = wrap_pi(ordered - self.heading);
+        self.heading = wrap_tau(self.heading + error.clamp(-turn, turn));
+
+        let change = ACCELERATION * dt;
+        self.speed += (self.ordered_speed - self.speed).clamp(-change, change);
+
+        self.ground_velocity = Vec2::from_bearing(self.heading, self.speed) + env.current();
+        self.position += self.ground_velocity * dt;
+    }
+
+    fn ordered_heading(&mut self, env: &Environment) -> f64 {
+        let points = match &mut self.plan {
+            Plan::Heading(heading) => return *heading,
+            Plan::Route(points) => points,
+        };
+        // Start the turn early enough to come out on the next leg.
+        let radius = TURN_RADIUS * self.kind.dimensions().0;
+        while let Some(&point) = points.front() {
+            let lead = points.get(1).map_or(0.0, |&next| {
+                let change = wrap_pi((next - point).bearing() - (point - self.position).bearing());
+                radius * (change.abs() / 2.0).tan().min(2.0)
+            });
+            let to_point = point - self.position;
+            if to_point.length() > lead.max(WAYPOINT_RADIUS) {
+                return heading_made_good(to_point.bearing(), self.speed, env.current());
+            }
+            points.pop_front();
+        }
+        self.plan = Plan::Heading(self.heading);
+        self.heading
+    }
+}
+
+/// Heading to steer so that the current does not push the ship off `course`.
+fn heading_made_good(course: f64, speed: f64, current: Vec2) -> f64 {
+    let along = Vec2::from_bearing(course, 1.0);
+    let across = current.dot(Vec2::new(along.y, -along.x));
+    if speed <= across.abs() {
+        return course;
+    }
+    course - (across / speed).asin()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geo::KNOT;
+
+    const DT: f64 = 0.1;
+
+    fn run(t: &mut Target, seconds: f64, env: &Environment) {
+        for _ in 0..(seconds / DT) as usize {
+            t.step(DT, env);
+        }
+    }
+
+    #[test]
+    fn keeps_heading_and_speed() {
+        let mut t = Target::new(
+            "A",
+            VesselKind::Bulk,
+            Vec2::ZERO,
+            Plan::Heading(90f64.to_radians()),
+            12.0 * KNOT,
+        );
+        run(&mut t, 3600.0, &Environment::default());
+        assert!((t.position().x - 12.0 * NM).abs() < 1.0);
+        assert!(t.position().y.abs() < 1e-6);
+    }
+
+    #[test]
+    fn new_orders_are_followed_gradually() {
+        let mut t = Target::new(
+            "A",
+            VesselKind::Container,
+            Vec2::ZERO,
+            Plan::Heading(0.0),
+            20.0 * KNOT,
+        );
+        t.plan = Plan::Heading(270f64.to_radians());
+        t.ordered_speed = 10.0 * KNOT;
+        run(&mut t, 10.0, &Environment::default());
+        assert!(wrap_pi(t.heading()) < 0.0, "turns to port, the short way");
+        assert!(t.speed() > 19.0 * KNOT);
+        run(&mut t, 600.0, &Environment::default());
+        assert!((t.heading().to_degrees() - 270.0).abs() < 1e-6);
+        assert!((t.speed() - 10.0 * KNOT).abs() < 1e-9);
+    }
+
+    #[test]
+    fn follows_its_route_despite_the_current() {
+        let env = Environment {
+            current_set: 90f64.to_radians(),
+            current_drift: 3.0 * KNOT,
+            ..Default::default()
+        };
+        let route = VecDeque::from([Vec2::new(0.0, 5.0 * NM), Vec2::new(5.0 * NM, 5.0 * NM)]);
+        let mut t = Target::new(
+            "A",
+            VesselKind::Ferry,
+            Vec2::ZERO,
+            Plan::Route(route),
+            15.0 * KNOT,
+        );
+        let mut widest: f64 = 0.0;
+        while t.position().y < 4.0 * NM {
+            t.step(DT, &env);
+            widest = widest.max(t.position().x.abs());
+        }
+        assert!(widest < 0.05 * NM, "left the first leg by {widest} m");
+        run(&mut t, 1500.0, &env);
+        assert!(matches!(t.plan, Plan::Heading(_)), "the route is over");
+        assert!((t.position().y - 5.0 * NM).abs() < 0.2 * NM);
+        assert!(t.position().x > 5.0 * NM);
+    }
+}
