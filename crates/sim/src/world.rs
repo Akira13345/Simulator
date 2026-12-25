@@ -18,7 +18,8 @@ pub struct World {
     pub environment: Environment,
     pub own: OwnShip,
     pub targets: Vec<Target>,
-    time: f64,
+    /// Steps already run; counting them keeps the clock free of rounding drift.
+    steps: u64,
     /// Time received but not yet simulated.
     pending: f64,
 }
@@ -30,14 +31,14 @@ impl World {
             environment: Environment::default(),
             own,
             targets: Vec::new(),
-            time: 0.0,
+            steps: 0,
             pending: 0.0,
         }
     }
 
     /// Simulated seconds since the start of the exercise.
     pub fn time(&self) -> f64 {
-        self.time
+        self.steps as f64 * STEP
     }
 
     /// Advances by `seconds` of exercise time.
@@ -47,7 +48,8 @@ impl World {
     pub fn advance(&mut self, seconds: f64) {
         self.pending += seconds;
         let mut steps = 0;
-        while self.pending >= STEP {
+        // The tolerance absorbs rounding, so that ten seconds make 100 steps.
+        while self.pending >= STEP - 1e-9 {
             if steps == MAX_STEPS {
                 self.pending = 0.0;
                 break;
@@ -63,7 +65,7 @@ impl World {
         for target in &mut self.targets {
             target.step(STEP, &self.environment);
         }
-        self.time += STEP;
+        self.steps += 1;
     }
 
     /// True closest approach between own ship and a target.
@@ -119,6 +121,15 @@ mod tests {
         }
         assert_eq!(smooth.time(), jerky.time());
         assert_eq!(smooth.own.position(), jerky.own.position());
+    }
+
+    #[test]
+    fn clock_does_not_drift() {
+        let mut w = world();
+        for _ in 0..60 {
+            w.advance(2.5);
+        }
+        assert!(w.time() >= 150.0 && w.time() < 150.0 + 1e-6, "{}", w.time());
     }
 
     #[test]

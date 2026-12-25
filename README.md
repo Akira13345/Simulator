@@ -14,6 +14,15 @@ Il faut [Rust](https://rustup.rs) (version stable).
 cargo run --release
 ```
 
+| Touche | Action |
+|---|---|
+| ↑ ↓ | Télégraphe machine |
+| ← → | Barre, par pas de 5° |
+| X | Barre à zéro |
+| A | Pilote automatique sur le cap actuel |
+| Espace | Pause |
+| Molette | Échelle de la vue de dessus |
+
 ## Avancement
 
 Le projet avance par étapes, suivies dans les
