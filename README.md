@@ -1,0 +1,26 @@
+# Simulator
+
+Simulateur de navigation maritime léger, centré sur le **radar/ARPA** et
+l'**anticollision**. Écrit en Rust, pensé pour tourner sur un MacBook Air M2 (8 Go).
+
+> Projet personnel, sans lien avec Wärtsilä ou Transas.
+> Ne pas utiliser pour la navigation réelle.
+
+## Lancer
+
+Il faut [Rust](https://rustup.rs) (version stable).
+
+```bash
+cargo run --release
+```
+
+## Avancement
+
+Le projet avance par étapes, suivies dans les
+[jalons](https://github.com/Akira13345/Simulator/milestones) et les
+[issues](https://github.com/Akira13345/Simulator/issues).
+Le détail est dans le [cahier des charges](docs/CAHIER_DES_CHARGES.md).
+
+## Contribuer
+
+Voir [CONTRIBUTING.md](CONTRIBUTING.md).

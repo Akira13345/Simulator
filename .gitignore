@@ -1,0 +1,9 @@
+# Compilation
+/target
+*.app
+
+# Documents de référence protégés : ne jamais les publier
+*.pdf
+
+# macOS
+.DS_Store
