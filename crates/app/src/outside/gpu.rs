@@ -3,9 +3,13 @@
 //! The scene is first drawn in a picture of its own, with several samples per
 //! pixel and a depth buffer, then copied to the window.
 
+use std::ops::Range;
+
 use eframe::egui::{self, PaintCallbackInfo, Rect};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState, wgpu};
+use wgpu::util::DeviceExt;
 
+use super::models::Model;
 use super::waves::WAVES;
 
 pub const SHOWERS: usize = 8;
@@ -14,6 +18,8 @@ const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Pictures wider than this are drawn smaller, then enlarged.
 const WIDEST: u32 = 2560;
+/// Six corners for each of the pieces counted in `ships.wgsl`.
+const WAKE_CORNERS: u32 = 6 * 32;
 
 /// Mirrors `Scene` in `scene.wgsl`, which explains each value.
 #[repr(C)]
@@ -33,6 +39,52 @@ pub struct Scene {
     pub waves: [[f32; 4]; WAVES],
 }
 
+/// Corner of a triangle of a ship.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub colour: [u8; 4],
+}
+
+/// Mirrors `Ship` in `ships.wgsl`, which explains each value.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Ship {
+    pub right: [f32; 4],
+    pub ahead: [f32; 4],
+    pub up: [f32; 4],
+    pub paint: [f32; 4],
+    pub wake: [f32; 4],
+}
+
+/// All the models one after the other in a single buffer.
+struct Models {
+    vertices: wgpu::Buffer,
+    /// Corners of each model, in the order of `Model::ALL`.
+    ranges: Vec<Range<u32>>,
+}
+
+impl Models {
+    fn new(device: &wgpu::Device) -> Self {
+        let mut all = Vec::new();
+        let ranges = Model::ALL
+            .map(|model| {
+                let start = all.len() as u32;
+                all.extend(model.build());
+                start..all.len() as u32
+            })
+            .to_vec();
+        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("outside models"),
+            contents: bytemuck::cast_slice(&all),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        Self { vertices, ranges }
+    }
+}
+
 /// Textures of the size of the view.
 struct Canvas {
     size: [u32; 2],
@@ -46,6 +98,12 @@ struct Renderer {
     scene: wgpu::Buffer,
     background: wgpu::RenderPipeline,
     background_bindings: wgpu::BindGroup,
+    ships: wgpu::RenderPipeline,
+    wakes: wgpu::RenderPipeline,
+    ship_bindings: wgpu::BindGroup,
+    models: Models,
+    /// The ships in sight, rewritten for each picture.
+    fleet: wgpu::Buffer,
     copy: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     canvas: Option<Canvas>,
@@ -116,6 +174,101 @@ pub fn install(state: &RenderState) {
             resource: scene.as_entire_binding(),
         }],
     });
+    let source = concat!(include_str!("scene.wgsl"), include_str!("ships.wgsl"));
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("outside ships"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("outside ships"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("outside ships"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let per_vertex = wgpu::VertexBufferLayout {
+        array_stride: size_of::<Vertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4],
+    };
+    let per_ship = wgpu::VertexBufferLayout {
+        array_stride: size_of::<Ship>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![
+            3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+        ],
+    };
+    let in_depth = |label, [vertex, fragment]: [&str; 2], buffers: &[_], blend, solid| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some(vertex),
+                compilation_options: Default::default(),
+                buffers,
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fragment),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOUR,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(solid),
+                // The depth buffer holds the inverse of the distance.
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let ships = in_depth(
+        "outside ships",
+        ["ship_vertex", "ship_fragment"],
+        &[Some(per_vertex), Some(per_ship.clone())],
+        None,
+        true,
+    );
+    let wakes = in_depth(
+        "outside wakes",
+        ["wake_vertex", "wake_fragment"],
+        &[Some(per_ship)],
+        Some(wgpu::BlendState::ALPHA_BLENDING),
+        false,
+    );
+    let ship_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("outside ships"),
+        layout: &layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: scene.as_entire_binding(),
+        }],
+    });
+    let fleet = fleet_buffer(device, 64);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("outside copy"),
         mag_filter: wgpu::FilterMode::Linear,
@@ -126,10 +279,25 @@ pub fn install(state: &RenderState) {
         scene,
         background,
         background_bindings,
+        ships,
+        wakes,
+        ship_bindings,
+        models: Models::new(device),
+        fleet,
         copy,
         sampler,
         canvas: None,
     });
+}
+
+/// Buffer with room for a number of ships.
+fn fleet_buffer(device: &wgpu::Device, ships: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("outside fleet"),
+        size: (ships * size_of::<Ship>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 impl Renderer {
@@ -187,14 +355,15 @@ pub fn picture_size(rect: Rect, pixels_per_point: f32) -> [u32; 2] {
 }
 
 /// Shape that draws the view.
-pub fn view(rect: Rect, scene: Scene) -> egui::Shape {
-    let callback = View { rect, scene };
+pub fn view(rect: Rect, scene: Scene, fleet: Vec<(Model, Ship)>) -> egui::Shape {
+    let callback = View { rect, scene, fleet };
     egui::Shape::Callback(egui_wgpu::Callback::new_paint_callback(rect, callback))
 }
 
 struct View {
     rect: Rect,
     scene: Scene,
+    fleet: Vec<(Model, Ship)>,
 }
 
 impl CallbackTrait for View {
@@ -213,6 +382,12 @@ impl CallbackTrait for View {
         if renderer.canvas.as_ref().is_none_or(|c| c.size != size) {
             renderer.canvas = Some(renderer.canvas(device, size));
         }
+        let ships: Vec<Ship> = self.fleet.iter().map(|(_, ship)| *ship).collect();
+        let bytes: &[u8] = bytemuck::cast_slice(&ships);
+        if bytes.len() as u64 > renderer.fleet.size() {
+            renderer.fleet = fleet_buffer(device, ships.len().next_power_of_two());
+        }
+        queue.write_buffer(&renderer.fleet, 0, bytes);
         let Some(canvas) = &renderer.canvas else {
             return Vec::new();
         };
@@ -243,6 +418,17 @@ impl CallbackTrait for View {
         pass.set_pipeline(&renderer.background);
         pass.set_bind_group(0, &renderer.background_bindings, &[]);
         pass.draw(0..3, 0..1);
+        pass.set_bind_group(0, &renderer.ship_bindings, &[]);
+        pass.set_pipeline(&renderer.ships);
+        pass.set_vertex_buffer(0, renderer.models.vertices.slice(..));
+        pass.set_vertex_buffer(1, renderer.fleet.slice(..));
+        for (place, (model, _)) in (0..).zip(&self.fleet) {
+            let corners = renderer.models.ranges[model.index()].clone();
+            pass.draw(corners, place..place + 1);
+        }
+        pass.set_pipeline(&renderer.wakes);
+        pass.set_vertex_buffer(0, renderer.fleet.slice(..));
+        pass.draw(0..WAKE_CORNERS, 0..ships.len() as u32);
         drop(pass);
         Vec::new()
     }

@@ -167,7 +167,8 @@ fn sea(direction: vec3f, reach: f32) -> vec3f {
     // Bends the crests and makes groups, or the sum of a few regular waves
     // looks like a cloth.
     let bend = vec2f(water_noise(at, 64.0), water_noise(at.yx + 777.0, 64.0)) - 0.5;
-    let bent = at + bend * 26.0;
+    let ruffle = vec2f(water_noise(at, 8.0), water_noise(at.yx + 333.0, 8.0)) - 0.5;
+    let bent = at + bend * 26.0 + ruffle * 3.0;
     let gust = 0.55 + 0.9 * water_noise(at, 32.0);
 
     var slope = vec2f(0.0);

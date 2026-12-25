@@ -47,7 +47,7 @@ pub fn bridge(model: ShipModel) -> Bridge {
     let (ahead, height) = match model {
         ShipModel::Container => (-70.0, 46.0),
         ShipModel::Bulk => (-88.0, 31.0),
-        ShipModel::Ferry => (66.0, 28.0),
+        ShipModel::Ferry => (47.0, 29.0),
     };
     Bridge { ahead, height }
 }
@@ -86,6 +86,8 @@ pub struct Eye {
     pub forward: Vec3,
     /// Tangents of half the angles seen, across then up.
     pub tangents: [f64; 2],
+    /// Directions fixed to own ship.
+    pub deck: Axes,
 }
 
 impl Eye {
@@ -187,6 +189,7 @@ impl Camera {
             up: combine([(axes.up, cos_pitch), (level, -sin_pitch), (right, 0.0)]),
             forward: combine([(level, cos_pitch), (axes.up, sin_pitch), (right, 0.0)]),
             tangents: [half * aspect, half],
+            deck: axes,
         }
     }
 }
