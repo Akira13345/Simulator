@@ -61,6 +61,8 @@ pub struct Camera {
     pitch: f64,
     binoculars: bool,
     zoom: f64,
+    /// Width of the view compared with its height.
+    pub aspect: f64,
 }
 
 impl Default for Camera {
@@ -71,6 +73,7 @@ impl Default for Camera {
             pitch: LEVEL,
             binoculars: false,
             zoom: 7.0,
+            aspect: 1.6,
         }
     }
 }
@@ -106,6 +109,16 @@ impl Eye {
 impl Camera {
     pub fn yaw(&self) -> f64 {
         self.yaw
+    }
+
+    /// Angle above the horizon.
+    pub fn pitch(&self) -> f64 {
+        self.pitch
+    }
+
+    /// Angle from the middle of the view to its sides.
+    pub fn half_width(&self) -> f64 {
+        ((self.angle() / 2.0).tan() * self.aspect).atan()
     }
 
     pub fn zoom(&self) -> f64 {
@@ -192,6 +205,11 @@ impl Camera {
             deck: axes,
         }
     }
+}
+
+/// List of the ship, positive when leaning to starboard.
+pub fn roll(world: &World, rate: f64) -> f64 {
+    Motion::of(world, rate).roll
 }
 
 /// Angles given to the ship by the waves.

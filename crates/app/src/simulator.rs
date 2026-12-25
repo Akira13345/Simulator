@@ -1,14 +1,16 @@
 //! State of the application, shared by its screens.
 
-use eframe::egui::{self, Key};
+use eframe::egui::{self, Key, UiBuilder};
 use sim::ship::MAX_RUDDER;
 use sim::{ShipModel, SteeringMode, World};
 
 use radar::Scanner;
 
+use crate::conning::{Conning, Playing};
 use crate::outside::OutsideView;
 use crate::radar_screen::RadarScreen;
-use crate::{conning, exercise, plan_view, session_bar};
+use crate::split::Split;
+use crate::{exercise, plan_view, session_bar};
 
 /// Speeds at which an exercise can be played.
 pub const RATES: [u32; 4] = [1, 2, 5, 10];
@@ -17,11 +19,15 @@ const LONGEST_FRAME: f64 = 0.25;
 const RUDDER_STEP: f64 = 5.0 * std::f64::consts::PI / 180.0;
 
 /// Screens the user can switch between.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Screen {
+    /// Outside view, radar and conning display together.
+    Bridge,
     Outside,
     Conning,
     Radar,
+    /// View from above, until the instructor has a real screen.
+    Instructor,
 }
 
 pub struct Simulator {
@@ -29,6 +35,8 @@ pub struct Simulator {
     pub radar: Scanner,
     pub radar_screen: RadarScreen,
     pub outside: OutsideView,
+    pub conning: Conning,
+    pub split: Split,
     pub world: World,
     pub paused: bool,
     pub rate: u32,
@@ -39,10 +47,12 @@ pub struct Simulator {
 impl Default for Simulator {
     fn default() -> Self {
         Self {
-            screen: Screen::Conning,
+            screen: Screen::Bridge,
             radar: Scanner::default(),
             radar_screen: RadarScreen::default(),
             outside: OutsideView::default(),
+            conning: Conning::default(),
+            split: Split::default(),
             world: exercise::open_sea(ShipModel::Container),
             paused: false,
             rate: 1,
@@ -59,6 +69,7 @@ impl Simulator {
                 .advance(elapsed.min(LONGEST_FRAME) * f64::from(self.rate));
         }
         self.radar.update(&self.world);
+        self.conning.update(&self.world, self.playing());
     }
 
     /// Starts the exercise again with the given ship, in the same weather and
@@ -67,17 +78,42 @@ impl Simulator {
         let previous = std::mem::replace(&mut self.world, exercise::open_sea(model));
         self.world.environment = previous.environment;
         self.world.start_time = previous.start_time;
+        self.conning.restart();
+    }
+
+    fn playing(&self) -> Playing {
+        Playing {
+            paused: self.paused,
+            rate: self.rate,
+        }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.shortcuts(ui);
         session_bar::show(self, ui);
-        match self.screen {
+        self.show(self.screen, ui);
+    }
+
+    fn show(&mut self, screen: Screen, ui: &mut egui::Ui) {
+        match screen {
+            Screen::Bridge => {
+                for (screen, place) in self.split.places(ui) {
+                    let space = UiBuilder::new().max_rect(place).id_salt(screen);
+                    let mut part = ui.new_child(space);
+                    part.set_clip_rect(place.intersect(ui.clip_rect()));
+                    self.show(screen, &mut part);
+                }
+            }
             Screen::Outside => self.outside.show(&mut self.world, self.rate, ui),
-            Screen::Conning => conning::show(self, ui),
+            Screen::Conning => {
+                let playing = self.playing();
+                let camera = &mut self.outside.camera;
+                self.conning.show(&mut self.world, camera, playing, ui);
+            }
+            Screen::Instructor => plan_view::show(self, ui),
             Screen::Radar => {
                 if self.radar_screen.show(&self.world, &mut self.radar, ui) {
-                    self.screen = Screen::Conning;
+                    self.screen = Screen::Bridge;
                 }
             }
         }
@@ -89,6 +125,9 @@ impl Simulator {
             return;
         }
         let pressed = |key| ui.input(|i| i.key_pressed(key));
+        if pressed(Key::B) {
+            self.screen = Screen::Bridge;
+        }
         if pressed(Key::V) {
             self.screen = Screen::Outside;
         }
@@ -97,6 +136,9 @@ impl Simulator {
         }
         if pressed(Key::R) {
             self.screen = Screen::Radar;
+        }
+        if pressed(Key::I) {
+            self.screen = Screen::Instructor;
         }
         let own = &mut self.world.own;
         if pressed(Key::ArrowUp) {
@@ -152,52 +194,6 @@ mod tests {
     use super::*;
     use crate::testing::{harness, screenshot};
     use egui_kittest::kittest::Queryable;
-    use sim::EngineOrder;
-
-    #[test]
-    fn telegraph_buttons_and_keys_give_engine_orders() {
-        let mut h = harness(Simulator::default());
-        h.get_by_label("Arrière lente").click();
-        h.run();
-        assert_eq!(h.state().world.own.engine, EngineOrder::SlowAstern);
-        h.key_press(Key::ArrowUp);
-        h.run();
-        assert_eq!(h.state().world.own.engine, EngineOrder::DeadSlowAstern);
-    }
-
-    #[test]
-    fn wheel_keys_take_over_from_the_autopilot() {
-        let mut h = harness(Simulator::default());
-        h.get_by_label("Pilote auto").click();
-        h.run();
-        h.get_by_label("+10").click();
-        h.run();
-        let SteeringMode::Autopilot { heading } = h.state().world.own.steering else {
-            panic!("the autopilot is engaged");
-        };
-        assert!((heading.to_degrees() - 10.0).abs() < 1e-9);
-        screenshot(&mut h, "autopilot");
-
-        for _ in 0..9 {
-            h.key_press(Key::ArrowRight);
-            h.run();
-        }
-        let expected = SteeringMode::Manual { rudder: MAX_RUDDER };
-        assert_eq!(h.state().world.own.steering, expected);
-    }
-
-    #[test]
-    fn autopilot_heading_goes_through_north() {
-        let mut h = harness(Simulator::default());
-        h.key_press(Key::A);
-        h.run();
-        h.get_by_label("-10").click();
-        h.run();
-        let SteeringMode::Autopilot { heading } = h.state().world.own.steering else {
-            panic!("the autopilot is engaged");
-        };
-        assert!((heading.to_degrees() - 350.0).abs() < 1e-9);
-    }
 
     #[test]
     fn pause_stops_time() {
@@ -213,26 +209,40 @@ mod tests {
     }
 
     #[test]
-    fn only_the_ferry_shows_a_bow_thruster() {
+    fn the_bridge_shows_three_screens_at_once() {
         let mut h = harness(Simulator::default());
-        assert!(h.query_by_label("Propulseur d'étrave").is_none());
-        h.state_mut().restart(ShipModel::Ferry);
+        h.set_size(egui::vec2(1470.0, 890.0));
         h.run();
-        h.get_by_label("Propulseur d'étrave");
-        screenshot(&mut h, "ferry");
-    }
-
-    #[test]
-    fn a_turn_can_be_watched() {
-        let mut h = harness(Simulator::default());
-        h.state_mut().rate = 10;
-        h.state_mut().world.own.engine = EngineOrder::FullAhead;
-        h.state_mut().world.own.steering = SteeringMode::Manual { rudder: 0.35 };
-        for _ in 0..60 {
-            h.state_mut().advance(0.25);
+        // One control of each screen.
+        h.get_by_label("TRANSMIT").click();
+        h.run();
+        h.get_by_label("HALF AHEAD");
+        h.get_by_label("Tribord").click();
+        h.run();
+        assert!(h.state().radar.settings.transmitting);
+        assert!(h.state().outside.camera.yaw() > 1.5);
+        h.state_mut().outside.camera.face(0.0);
+        for _ in 0..600 {
+            h.state_mut().advance(0.1);
         }
         h.run();
-        assert!(h.state().world.own.heading() > 0.5);
-        screenshot(&mut h, "turn");
+        screenshot(&mut h, "bridge");
+
+        let border = h.get_by_label("Radar border").rect().center();
+        h.drag_at(border);
+        h.run();
+        let target = border + egui::vec2(150.0, 0.0);
+        h.hover_at(target);
+        h.run();
+        h.drop_at(target);
+        h.run();
+        let moved = h.get_by_label("Radar border").rect().center();
+        assert!((moved.x - border.x - 150.0).abs() < 3.0, "{moved:?}");
+        h.key_press(Key::V);
+        h.run();
+        assert!(h.query_by_label("HALF AHEAD").is_none());
+        h.key_press(Key::B);
+        h.run();
+        h.get_by_label("HALF AHEAD");
     }
 }

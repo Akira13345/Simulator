@@ -19,10 +19,11 @@ use sim::geo::{KNOT, NM, wrap_tau};
 use sim::{Condition, Vec2, World};
 
 use crate::format;
-use camera::{Camera, Eye, Place};
+use camera::Eye;
 use light::{Light, Rgb};
 use waves::Sea;
 
+pub use camera::{Camera, Place, bridge as eyes, roll};
 pub use gpu::install;
 
 /// A dark object disappears when 2 % of the contrast is left.
@@ -182,6 +183,7 @@ impl OutsideView {
         }
 
         let aspect = f64::from(rect.width() / rect.height());
+        self.camera.aspect = aspect;
         let eye = self.camera.eye(world, aspect, f64::from(rate));
         let height = gpu::picture_size(rect, ui.ctx().pixels_per_point())[1];
         let scene = scene(world, &eye, f64::from(height));

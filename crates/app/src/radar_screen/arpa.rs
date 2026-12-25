@@ -33,7 +33,6 @@ pub const PAST_INTERVALS: [(&str, f64); 7] = [
     ("16 MIN", 960.0),
 ];
 /// Sound of a new alarm.
-const BUZZER: &str = "/System/Library/Sounds/Ping.aiff";
 /// Longest vectors, in minutes. Data beyond this are not shown either.
 pub const LONGEST_TIME: f64 = 99.0;
 
@@ -397,7 +396,7 @@ impl RadarScreen {
     pub(super) fn alarm_box(&mut self, c: &mut Canvas, radar: &mut Scanner) {
         let raised = radar.alarms.raised();
         if raised != std::mem::replace(&mut self.arpa.heard, raised) && self.arpa.buzzer {
-            sound_buzzer();
+            crate::sound::buzz();
         }
 
         let r = area(1196.0, 343.0, 1487.0, 384.0);
@@ -482,14 +481,6 @@ fn blink(c: &Canvas) -> bool {
     c.ui.ctx()
         .request_repaint_after(Duration::from_secs_f64(half - time % half));
     (time / half) as u64 % 2 == 0
-}
-
-/// Plays a beep without waiting for its end.
-fn sound_buzzer() {
-    std::thread::spawn(|| {
-        // Without sound the alarm still blinks, so a failure does not matter.
-        let _ = std::process::Command::new("afplay").arg(BUZZER).status();
-    });
 }
 
 /// Symbol around a target, depending on its alarm.

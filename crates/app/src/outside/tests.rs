@@ -301,3 +301,37 @@ fn conditions_are_kept_when_starting_again() {
     h.run();
     assert_eq!(h.state().world.environment.visibility, 2.0 * NM);
 }
+
+#[test]
+fn own_signals_are_seen_from_the_bridge() {
+    use sim::signals::ShapeKind;
+    // Part of the picture above the foremast changes with the signals.
+    let look = |hour: f64, name: &str, shown: bool| {
+        let mut h = outside(|s| {
+            s.world.start_time = hour * 3600.0;
+            s.world.targets.clear();
+            if shown {
+                s.world.own.signals.lamps = vec![sim::Lamp::BowAnchor];
+                s.world.own.signals.hoist(ShapeKind::Ball);
+            }
+            s.outside.camera.take_binoculars(true);
+            s.outside.camera.change_zoom(0.1);
+        });
+        if shown {
+            screenshot(&mut h, name);
+        }
+        h.render().expect("the view can be drawn")
+    };
+    for (hour, name) in [
+        (12.0, "outside_own_ball"),
+        (0.0, "outside_own_anchor_light"),
+    ] {
+        let (with, without) = (look(hour, name, true), look(hour, name, false));
+        let changed = with
+            .pixels()
+            .zip(without.pixels())
+            .filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 40))
+            .count();
+        assert!(changed > 30, "{name}: {changed}");
+    }
+}

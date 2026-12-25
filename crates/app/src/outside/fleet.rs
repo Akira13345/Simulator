@@ -50,6 +50,7 @@ pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
     let faintest = FAINTEST * light::glare(world.sun().altitude) / gathered;
     let is_lit = world.lights_are_on();
     let is_day = signals::is_day(world.sun().altitude);
+    own_signals(world, eye, (is_day, faintest), &mut fleet);
     for target in &world.targets {
         let rig = target.kind.rig();
         let place = from_eye(eye, target.position());
@@ -72,6 +73,27 @@ pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
         }
     }
     fleet
+}
+
+/// Lights and shapes of own ship that can be seen from her bridge.
+fn own_signals(world: &World, eye: &Eye, (is_day, faintest): (bool, f64), fleet: &mut Fleet) {
+    let own = &world.own;
+    let rig = own.kind().rig();
+    let place = from_eye(eye, own.position());
+    if is_day {
+        for shape in rig.hoisted(&own.signals.shapes) {
+            let ship = hoisted(place, eye.deck, &shape);
+            fleet.solids.push((Model::Shape(shape.kind), ship));
+        }
+    }
+    for light in rig.switched(&own.signals.lamps) {
+        let at = on_board(place, eye.deck, light.place);
+        let bearing = Vec2::new(-at[0], -at[1]).bearing() - own.heading();
+        let strength = light.strength_towards(wrap_pi(bearing));
+        if strength > 0.0 {
+            fleet.lamps.push(lamp(at, &light, strength / faintest));
+        }
+    }
 }
 
 /// Place on the water, from the eyes.

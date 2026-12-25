@@ -16,7 +16,9 @@ cargo run --release
 
 | Touche | Action |
 |---|---|
-| V, C, R | Vue extérieure, écran de conduite, écran radar |
+| B | Passerelle : vue extérieure, radar et conduite ensemble |
+| V, C, R | Vue extérieure, écran de conduite ou radar en grand |
+| I | Vue de dessus, en attendant l'écran instructeur |
 | J | Jumelles, dans la vue extérieure |
 | ↑ ↓ | Télégraphe machine |
 | ← → | Barre, par pas de 5° |
@@ -24,6 +26,22 @@ cargo run --release
 | A | Pilote automatique sur le cap actuel |
 | Espace | Pause |
 | Molette | Échelle de la vue de dessus, grossissement des jumelles |
+
+Les séparations de la passerelle se déplacent à la souris.
+
+L'écran de conduite reprend l'organisation d'un *conning display* : les commandes
+restent toujours visibles, et les boutons du bas appellent les panneaux.
+
+| Panneau | Contenu |
+|---|---|
+| Info Card | Caractéristiques, girations, distances d'arrêt, déviation |
+| Man. Info | Cadrans, compas magnétique, pompes, arrêt d'urgence |
+| Instrum | Réglages du pilote automatique, loch |
+| Signals | Feux, marques de jour, signaux de brume, sifflet |
+| Alarms | Alarmes du navire et alarmes données depuis la passerelle |
+
+Laisser la souris sur un bouton affiche une explication en français. Les feux du
+navire sont éteints au départ : les allumer dans **Signals** la nuit et par brume.
 
 Dans la vue extérieure, faire glisser l'image pour tourner la tête, ou choisir un
 côté dans la barre du haut. On peut aussi se placer sur un aileron. L'échelle du

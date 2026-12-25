@@ -1,4 +1,4 @@
-//! Random use of the radar and of the outside view, to find crashes nobody thought of.
+//! Random use of the screens, to find crashes nobody thought of.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -46,18 +46,19 @@ const KEYS: [Key; 10] = [
 
 fn play(seed: u64, steps: usize, log: &mut Vec<String>) {
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    // One game out of three looks outside. The keys mostly stay on one screen.
-    let (screen, own_keys) = if seed.is_multiple_of(3) {
-        (Screen::Outside, [Key::V, Key::J])
-    } else {
-        (Screen::Radar, [Key::R, Key::R])
+    // The keys mostly stay on one screen.
+    let (screen, own_keys) = match seed % 4 {
+        0 => (Screen::Outside, [Key::V, Key::J]),
+        1 => (Screen::Radar, [Key::R, Key::R]),
+        2 => (Screen::Conning, [Key::C, Key::C]),
+        _ => (Screen::Bridge, [Key::B, Key::J]),
     };
     let keys = [&KEYS[..], &own_keys].concat();
     let mut h = harness(Simulator {
         screen,
         ..Simulator::default()
     });
-    h.state_mut().radar.settings.transmitting = seed % 4 != 0;
+    h.state_mut().radar.settings.transmitting = seed % 5 != 0;
     h.step();
     let button = |at, button, pressed| Event::PointerButton {
         pos: at,

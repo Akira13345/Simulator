@@ -6,10 +6,12 @@ use sim::ShipModel;
 use crate::format;
 use crate::simulator::{RATES, Screen, Simulator};
 
-const SCREENS: [(Screen, &str, &str); 3] = [
+const SCREENS: [(Screen, &str, &str); 5] = [
+    (Screen::Bridge, "Passerelle", "B"),
     (Screen::Outside, "Vue", "V"),
     (Screen::Conning, "Conduite", "C"),
     (Screen::Radar, "Radar", "R"),
+    (Screen::Instructor, "Instructeur", "I"),
 ];
 
 pub fn show(sim: &mut Simulator, ui: &mut Ui) {

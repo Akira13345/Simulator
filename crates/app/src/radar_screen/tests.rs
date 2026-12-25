@@ -156,7 +156,7 @@ fn system_menu_leaves_the_radar() {
     let mut h = standby();
     click(&mut h, "SYSTEM");
     click(&mut h, "EXIT");
-    assert_eq!(h.state().screen, Screen::Conning);
+    assert_eq!(h.state().screen, Screen::Bridge);
 }
 
 #[test]
