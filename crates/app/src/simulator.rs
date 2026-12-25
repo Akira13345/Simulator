@@ -127,6 +127,7 @@ impl Simulator {
         let own = &mut self.world.own;
         let current = match own.steering {
             SteeringMode::Manual { rudder } => rudder,
+            SteeringMode::NonFollowUp { .. } => own.rudder(),
             SteeringMode::Autopilot { .. } => 0.0,
         };
         own.steering = SteeringMode::Manual {
@@ -138,10 +139,10 @@ impl Simulator {
     pub fn toggle_autopilot(&mut self) {
         let own = &mut self.world.own;
         own.steering = match own.steering {
-            SteeringMode::Manual { .. } => SteeringMode::Autopilot {
+            SteeringMode::Autopilot { .. } => SteeringMode::Manual { rudder: 0.0 },
+            _ => SteeringMode::Autopilot {
                 heading: own.heading(),
             },
-            SteeringMode::Autopilot { .. } => SteeringMode::Manual { rudder: 0.0 },
         };
     }
 }

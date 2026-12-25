@@ -401,6 +401,112 @@ impl Rig {
     }
 }
 
+/// Lights of own ship that have their own switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lamp {
+    ForeMasthead,
+    AftMasthead,
+    Starboard,
+    Port,
+    Stern,
+    BowAnchor,
+    SternAnchor,
+    /// All-round light of the signal mast, on one of three levels from the top.
+    Signal(u8, Colour),
+    /// Working lights on deck.
+    Deck,
+}
+
+impl Lamp {
+    /// Lights of a power-driven vessel under way.
+    pub const NAVIGATION: [Self; 5] = [
+        Self::ForeMasthead,
+        Self::AftMasthead,
+        Self::Starboard,
+        Self::Port,
+        Self::Stern,
+    ];
+}
+
+/// Lights and shapes shown by own ship, chosen by hand.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnSignals {
+    pub lamps: Vec<Lamp>,
+    /// From the top of the halyard.
+    pub shapes: Vec<ShapeKind>,
+}
+
+impl OwnSignals {
+    /// Most shapes ever hoisted one above the other.
+    pub const MOST_SHAPES: usize = 3;
+
+    pub fn is_lit(&self, lamp: Lamp) -> bool {
+        self.lamps.contains(&lamp)
+    }
+
+    pub fn switch(&mut self, lamp: Lamp) {
+        if self.is_lit(lamp) {
+            self.lamps.retain(|&l| l != lamp);
+        } else {
+            self.lamps.push(lamp);
+        }
+    }
+
+    /// Hoists one more shape under the others.
+    pub fn hoist(&mut self, shape: ShapeKind) {
+        if self.shapes.len() < Self::MOST_SHAPES {
+            self.shapes.push(shape);
+        }
+    }
+}
+
+impl Rig {
+    /// Lights switched on by hand.
+    pub fn switched(&self, lamps: &[Lamp]) -> Vec<Light> {
+        use Colour::{Green, Red, White};
+        let mut lights = Vec::new();
+        for &lamp in lamps {
+            let [x, y, z] = self.side;
+            let (place, colour, sector) = match lamp {
+                Lamp::ForeMasthead => (self.fore, White, Sector::Masthead),
+                Lamp::AftMasthead => match self.main {
+                    Some(main) => (main, White, Sector::Masthead),
+                    None => continue,
+                },
+                Lamp::Starboard => ([x, y, z], Green, Sector::Starboard),
+                Lamp::Port => ([-x, y, z], Red, Sector::Port),
+                Lamp::Stern => (self.stern, White, Sector::Stern),
+                Lamp::BowAnchor => (self.fore, White, Sector::AllRound),
+                Lamp::SternAnchor => (self.stern, White, Sector::AllRound),
+                Lamp::Signal(level, colour) => {
+                    let [x, y, z] = self.signal_mast();
+                    let down = self.spacing() * f64::from(level + 1);
+                    ([x, y, z - down], colour, Sector::AllRound)
+                }
+                Lamp::Deck => {
+                    lights.extend(self.deck_lights());
+                    continue;
+                }
+            };
+            lights.push(self.light(place, colour, sector));
+        }
+        lights
+    }
+
+    /// Shapes hoisted by hand at the foremast.
+    pub fn hoisted(&self, shapes: &[ShapeKind]) -> Vec<Shape> {
+        let size = if self.length >= 50.0 { 1.4 } else { 0.6 };
+        let [_, y, top] = self.fore;
+        let gap = self.spacing().max(1.5);
+        let hoist = |(step, &kind): (usize, &ShapeKind)| Shape {
+            place: [1.2 + size, y, top - gap * (step + 1) as f64],
+            kind,
+            size,
+        };
+        shapes.iter().enumerate().map(hoist).collect()
+    }
+}
+
 /// Whether shapes are hoisted: from sunrise to sunset (rule 20).
 pub fn is_day(sun_altitude: f64) -> bool {
     // The upper edge of the sun, raised by the air, touches the horizon.
@@ -416,6 +522,44 @@ pub fn lights_are_on(sun_altitude: f64, visibility: f64) -> bool {
 mod tests {
     use super::Colour::{Green, Red, White, Yellow};
     use super::*;
+
+    #[test]
+    fn switches_give_the_lights_of_the_rules() {
+        let sorted = |lights: Vec<Light>| {
+            let mut all: Vec<String> = lights.iter().map(|l| format!("{l:?}")).collect();
+            all.sort();
+            all
+        };
+        let rig = VesselKind::Container.rig();
+        let by_hand = rig.switched(&Lamp::NAVIGATION);
+        assert_eq!(
+            sorted(by_hand),
+            sorted(rig.lights(Condition::UnderWay, 5.0))
+        );
+        let anchored = rig.switched(&[Lamp::BowAnchor, Lamp::SternAnchor, Lamp::Deck]);
+        assert_eq!(
+            sorted(anchored),
+            sorted(rig.lights(Condition::AtAnchor, 0.0))
+        );
+        let stopped = [Lamp::Signal(0, Red), Lamp::Signal(1, Red)];
+        assert_eq!(
+            sorted(rig.switched(&stopped)),
+            sorted(rig.lights(Condition::NotUnderCommand, 0.0))
+        );
+    }
+
+    #[test]
+    fn the_halyard_holds_three_shapes() {
+        let mut signals = OwnSignals::default();
+        for _ in 0..5 {
+            signals.hoist(ShapeKind::Ball);
+        }
+        assert_eq!(signals.shapes.len(), 3);
+        signals.switch(Lamp::Stern);
+        assert!(signals.is_lit(Lamp::Stern));
+        signals.switch(Lamp::Stern);
+        assert!(!signals.is_lit(Lamp::Stern));
+    }
 
     const KINDS: [VesselKind; 7] = [
         VesselKind::Container,

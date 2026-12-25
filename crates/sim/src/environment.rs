@@ -16,6 +16,8 @@ pub struct Environment {
     pub current_drift: f64,
     /// Distance at which a large dark object disappears in the haze.
     pub visibility: f64,
+    /// Angle from true to magnetic north, positive to the east.
+    pub variation: f64,
 }
 
 impl Default for Environment {
@@ -27,6 +29,7 @@ impl Default for Environment {
             current_set: 0.0,
             current_drift: 0.0,
             visibility: 20.0 * NM,
+            variation: 0.0,
         }
     }
 }

@@ -9,13 +9,18 @@
 //! Known limits: no shallow water or bank effect, no wind-induced yaw, and twin
 //! screws always work together.
 
+use crate::autopilot::{Autopilot, Helm};
 use crate::environment::Environment;
-use crate::geo::{KNOT, Vec2, wrap_pi, wrap_tau};
+use crate::geo::{KNOT, Vec2, wrap_tau};
+use crate::signals::OwnSignals;
+use crate::target::VesselKind;
 
 /// Hard-over rudder angle.
 pub const MAX_RUDDER: f64 = 35.0 * std::f64::consts::PI / 180.0;
-/// Largest rudder angle the autopilot may use.
-const AUTOPILOT_RUDDER_LIMIT: f64 = 20.0 * std::f64::consts::PI / 180.0;
+/// Pumps that must run to move the rudder at full speed.
+const FULL_PUMPS: usize = 2;
+/// How much faster the engine stops when its fuel is cut.
+const FUEL_CUT: f64 = 4.0;
 /// Astern thrust compared with ahead thrust at the same revolutions.
 const ASTERN_EFFICIENCY: f64 = 0.45;
 /// Share of the flow over the rudder that comes from the propeller.
@@ -213,7 +218,10 @@ impl EngineOrder {
 pub enum SteeringMode {
     /// The rudder goes to the ordered angle; starboard is positive.
     Manual { rudder: f64 },
-    /// The autopilot keeps a true heading.
+    /// The rudder moves as long as the tiller is held: to port at -1, to
+    /// starboard at 1. It stays where it is at 0.
+    NonFollowUp { tiller: f64 },
+    /// The autopilot keeps a true heading, or a course over the ground.
     Autopilot { heading: f64 },
 }
 
@@ -228,6 +236,12 @@ pub struct OwnShip {
     pub steering: SteeringMode,
     /// Bow thruster order from -1 (port) to 1 (starboard).
     pub thruster: f64,
+    pub autopilot: Autopilot,
+    /// Steering gear pumps running: two main ones, then the standby.
+    pub pumps: [bool; 3],
+    /// Fuel cut, whatever the telegraph says.
+    pub emergency_stop: bool,
+    pub signals: OwnSignals,
 
     position: Vec2,
     heading: f64,
@@ -239,6 +253,8 @@ pub struct OwnShip {
     /// Actual revolutions as a fraction of full ahead.
     revolutions: f64,
     ground_velocity: Vec2,
+    /// Distance run through the water.
+    distance: f64,
 }
 
 impl OwnShip {
@@ -258,6 +274,10 @@ impl OwnShip {
             engine,
             steering: SteeringMode::Manual { rudder: 0.0 },
             thruster: 0.0,
+            autopilot: Autopilot::default(),
+            pumps: [true, true, false],
+            emergency_stop: false,
+            signals: OwnSignals::default(),
             position,
             heading: wrap_tau(heading),
             surge: speed,
@@ -266,6 +286,7 @@ impl OwnShip {
             rudder: 0.0,
             revolutions,
             ground_velocity: Vec2::from_bearing(heading, speed),
+            distance: 0.0,
         }
     }
 
@@ -309,6 +330,35 @@ impl OwnShip {
         self.ground_velocity
     }
 
+    /// Velocity over the ground of a point of the keel, along the ship then to
+    /// starboard. `ahead` is counted from the middle of the ship.
+    pub fn velocity_at(&self, ahead: f64) -> [f64; 2] {
+        let bow = Vec2::from_bearing(self.heading, 1.0);
+        let starboard = Vec2::new(bow.y, -bow.x);
+        let across = self.ground_velocity.dot(starboard) + self.rate_of_turn * ahead;
+        [self.ground_velocity.dot(bow), across]
+    }
+
+    /// Part of the velocity over the ground the log does not see: current,
+    /// leeway and side slip.
+    pub fn drift(&self) -> Vec2 {
+        self.ground_velocity - Vec2::from_bearing(self.heading, self.surge)
+    }
+
+    /// Distance run through the water since the start.
+    pub fn distance(&self) -> f64 {
+        self.distance
+    }
+
+    /// Type of vessel seen by the others.
+    pub fn kind(&self) -> VesselKind {
+        match self.model {
+            ShipModel::Container => VesselKind::Container,
+            ShipModel::Bulk => VesselKind::Bulk,
+            ShipModel::Ferry => VesselKind::Ferry,
+        }
+    }
+
     /// Whether this ship has a bow thruster.
     pub fn has_thruster(&self) -> bool {
         self.particulars.thruster_rate > 0.0
@@ -316,16 +366,18 @@ impl OwnShip {
 
     /// Moves the ship forward by `dt` seconds.
     pub fn step(&mut self, dt: f64, env: &Environment) {
+        let ordered = self.ordered_rudder(dt).clamp(-MAX_RUDDER, MAX_RUDDER);
         let p = &self.particulars;
         let c = &self.coefficients;
-
-        let ordered = self.ordered_rudder().clamp(-MAX_RUDDER, MAX_RUDDER);
-        self.rudder = approach(self.rudder, ordered, p.rudder_rate * dt);
-        self.revolutions = approach(
-            self.revolutions,
-            self.engine.revolutions(),
-            dt / p.engine_time,
-        );
+        let pumps = self.pumps.iter().filter(|&&runs| runs).count();
+        let strength = pumps.min(FULL_PUMPS) as f64 / FULL_PUMPS as f64;
+        self.rudder = approach(self.rudder, ordered, p.rudder_rate * strength * dt);
+        let (revolutions, haste) = if self.emergency_stop {
+            (0.0, FUEL_CUT)
+        } else {
+            (self.engine.revolutions(), 1.0)
+        };
+        self.revolutions = approach(self.revolutions, revolutions, haste * dt / p.engine_time);
 
         // Wind seen from the ship, split along and across the keel.
         let ahead = Vec2::from_bearing(self.heading, 1.0);
@@ -343,10 +395,8 @@ impl OwnShip {
         let surge_acceleration = c.drag * (thrust - u * u.abs() - turn_drag + wind_drag);
 
         // Yaw: rudder and thruster against damping.
-        let wash = (n.max(0.0) * p.full_speed).powi(2);
-        let rudder_flow = (1.0 - PROPELLER_WASH) * u * u.abs() + PROPELLER_WASH * wash;
         let r = self.rate_of_turn;
-        let rudder_yaw = p.yaw_gain * self.rudder * rudder_flow / p.length.powi(2);
+        let rudder_yaw = p.yaw_gain * self.rudder * self.rudder_flow() / p.length.powi(2);
         let damping = u.abs() * r / p.length + c.yaw_damping * r * r.abs();
         let thruster_fade = (-(u / THRUSTER_FADE_SPEED).powi(2)).exp();
         let thruster = self.thruster.clamp(-1.0, 1.0) * thruster_fade;
@@ -371,20 +421,44 @@ impl OwnShip {
         let starboard = Vec2::new(ahead.y, -ahead.x);
         self.ground_velocity = ahead * self.surge + starboard * self.sway + env.current();
         self.position += self.ground_velocity * dt;
+        self.distance += self.surge.abs() * dt;
     }
 
-    fn ordered_rudder(&self) -> f64 {
+    fn ordered_rudder(&mut self, dt: f64) -> f64 {
         match self.steering {
-            SteeringMode::Manual { rudder } => rudder,
-            SteeringMode::Autopilot { heading } => {
-                // Proportional and rate terms, scaled so that the response
-                // stays well damped at any speed.
-                let error = wrap_pi(heading - self.heading);
-                let ship_time = self.particulars.length / self.surge.abs().max(1.0);
-                let order = error - 1.6 * ship_time * self.rate_of_turn;
-                order.clamp(-AUTOPILOT_RUDDER_LIMIT, AUTOPILOT_RUDDER_LIMIT)
+            SteeringMode::Autopilot { heading } => self.steer(heading, dt),
+            SteeringMode::Manual { rudder } => {
+                self.autopilot.rest();
+                rudder
+            }
+            SteeringMode::NonFollowUp { tiller } => {
+                self.autopilot.rest();
+                self.rudder + tiller * MAX_RUDDER
             }
         }
+    }
+
+    /// Rudder angle asked by the autopilot.
+    fn steer(&mut self, course: f64, dt: f64) -> f64 {
+        let p = &self.particulars;
+        let flow = self.rudder_flow().max(1.0);
+        let extra = self.coefficients.yaw_damping * p.length.powi(2) / (p.yaw_gain * flow);
+        let helm = Helm {
+            heading: self.heading,
+            rate_of_turn: self.rate_of_turn,
+            speed: self.surge,
+            length: p.length,
+            ground_velocity: self.ground_velocity,
+            yaw_gain: p.yaw_gain,
+            extra_rudder: extra,
+        };
+        self.autopilot.rudder(course, &helm, dt)
+    }
+
+    /// Squared speed of the water along the rudder, negative going astern.
+    fn rudder_flow(&self) -> f64 {
+        let wash = (self.revolutions.max(0.0) * self.particulars.full_speed).powi(2);
+        (1.0 - PROPELLER_WASH) * self.surge * self.surge.abs() + PROPELLER_WASH * wash
     }
 }
 
@@ -396,6 +470,8 @@ fn approach(value: f64, target: f64, step: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::autopilot::{Control, TurnMode};
+    use crate::geo::wrap_pi;
 
     const DT: f64 = 0.1;
 
@@ -501,6 +577,115 @@ mod tests {
                 assert!(error < 0.5, "{model:?} {engine:?}: {error}");
             }
         }
+    }
+
+    #[test]
+    fn autopilot_keeps_its_rate_of_turn_and_its_radius() {
+        for model in ShipModel::ALL {
+            let mut s = ship(model, EngineOrder::HalfAhead);
+            s.steering = SteeringMode::Autopilot { heading: 3.0 };
+            s.autopilot.rate = 12f64.to_radians() / 60.0;
+            run(&mut s, 400.0, &Environment::default());
+            let rate = s.rate_of_turn().to_degrees() * 60.0;
+            assert!((11.0..12.5).contains(&rate), "{model:?}: {rate}");
+
+            s.autopilot.turn = TurnMode::Radius;
+            s.autopilot.radius = 2500.0;
+            run(&mut s, 200.0, &Environment::default());
+            let radius = s.speed_through_water() / s.rate_of_turn();
+            assert!((2300.0..2700.0).contains(&radius), "{model:?}: {radius}");
+        }
+    }
+
+    #[test]
+    fn autopilot_can_keep_a_course_over_the_ground() {
+        let current = Environment {
+            current_set: 90f64.to_radians(),
+            current_drift: 3.0 * KNOT,
+            ..Default::default()
+        };
+        let mut s = ship(ShipModel::Bulk, EngineOrder::HalfAhead);
+        s.steering = SteeringMode::Autopilot { heading: 0.0 };
+        run(&mut s, 1200.0, &current);
+        assert!(s.velocity().bearing().to_degrees() > 10.0);
+        s.autopilot.control = Control::CourseOverGround;
+        run(&mut s, 1800.0, &current);
+        let course = wrap_pi(s.velocity().bearing()).to_degrees();
+        assert!(course.abs() < 0.5, "{course}");
+        assert!(
+            wrap_pi(s.heading()) < -0.1,
+            "she steers up into the current"
+        );
+    }
+
+    #[test]
+    fn the_off_course_alarm_waits_for_the_end_of_a_turn() {
+        let calm = Environment::default();
+        let mut s = ship(ShipModel::Ferry, EngineOrder::HalfAhead);
+        s.steering = SteeringMode::Autopilot { heading: 1.5 };
+        for _ in 0..6000 {
+            s.step(DT, &calm);
+            assert!(!s.autopilot.is_off_course());
+        }
+        // The rudder is stuck and the bow pushed away.
+        s.pumps = [false; 3];
+        s.rate_of_turn = 0.02;
+        run(&mut s, 60.0, &calm);
+        assert!(s.autopilot.is_off_course());
+        s.steering = SteeringMode::Manual { rudder: 0.0 };
+        s.step(DT, &calm);
+        assert!(!s.autopilot.is_off_course());
+    }
+
+    #[test]
+    fn the_tiller_moves_the_rudder_while_it_is_held() {
+        let calm = Environment::default();
+        let mut s = ship(ShipModel::Container, EngineOrder::HalfAhead);
+        s.steering = SteeringMode::NonFollowUp { tiller: 1.0 };
+        run(&mut s, 4.0, &calm);
+        s.steering = SteeringMode::NonFollowUp { tiller: 0.0 };
+        run(&mut s, 10.0, &calm);
+        assert!((s.rudder().to_degrees() - 10.0).abs() < 0.1);
+        s.steering = SteeringMode::NonFollowUp { tiller: -1.0 };
+        run(&mut s, 60.0, &calm);
+        assert!((s.rudder() + MAX_RUDDER).abs() < 1e-9);
+    }
+
+    #[test]
+    fn pumps_set_the_speed_of_the_rudder() {
+        let angle = |pumps| {
+            let mut s = ship(ShipModel::Bulk, EngineOrder::Stop);
+            s.pumps = pumps;
+            s.steering = SteeringMode::Manual { rudder: MAX_RUDDER };
+            run(&mut s, 5.0, &Environment::default());
+            s.rudder()
+        };
+        let both = angle([true, true, false]);
+        assert!((angle([true, false, false]) - both / 2.0).abs() < 1e-9);
+        assert_eq!(angle([true, true, true]), both);
+        assert_eq!(angle([false; 3]), 0.0);
+    }
+
+    #[test]
+    fn an_emergency_stop_ignores_the_telegraph() {
+        let mut s = ship(ShipModel::Container, EngineOrder::FullAhead);
+        s.emergency_stop = true;
+        run(&mut s, 30.0, &Environment::default());
+        assert_eq!(s.rpm(), 0.0);
+        s.emergency_stop = false;
+        run(&mut s, 30.0, &Environment::default());
+        assert!(s.rpm() > 30.0);
+    }
+
+    #[test]
+    fn the_bow_swings_and_the_log_counts() {
+        let mut s = ship(ShipModel::Container, EngineOrder::HalfAhead);
+        s.steering = SteeringMode::Manual { rudder: 0.3 };
+        run(&mut s, 200.0, &Environment::default());
+        let half = s.particulars().length / 2.0;
+        assert!(s.velocity_at(half)[1] > 0.0 && s.velocity_at(-half)[1] < 0.0);
+        assert!(s.distance() > s.position().length());
+        assert!(s.drift().length() > 0.1);
     }
 
     #[test]
