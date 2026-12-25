@@ -24,6 +24,7 @@ pub enum Menu {
     Trails,
     Centre,
     Marker,
+    Alarms,
 }
 
 /// Value the mouse can be adjusting.
@@ -43,6 +44,34 @@ pub enum Value {
     IndexRange,
     IndexBearing,
     VectorTime,
+    Limit(Limit),
+}
+
+/// Limit under which a target raises an alarm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    Cpa,
+    Tcpa,
+    BowRange,
+    BowTime,
+}
+
+impl Limit {
+    pub const ALL: [Self; 4] = [Self::Cpa, Self::Tcpa, Self::BowRange, Self::BowTime];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cpa => "CPA LIMIT",
+            Self::Tcpa => "TCPA LIMIT",
+            Self::BowRange => "BCR LIMIT",
+            Self::BowTime => "BCT LIMIT",
+        }
+    }
+
+    /// Whether it is a time in minutes rather than a distance in miles.
+    pub fn is_time(self) -> bool {
+        matches!(self, Self::Tcpa | Self::BowTime)
+    }
 }
 
 /// How the mouse changes the value being adjusted.

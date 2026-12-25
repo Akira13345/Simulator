@@ -15,7 +15,7 @@ use crate::format;
 /// Shortest range scale with index lines, in nautical miles.
 const INDEX_FROM: f64 = 0.25;
 /// How close the mouse must be to take hold of something, on the grid.
-const GRAB: f32 = 12.0;
+pub const GRAB: f32 = 12.0;
 /// Time a message stays on the screen, in seconds.
 const PROMPT_TIME: f64 = 5.0;
 
@@ -27,12 +27,16 @@ pub enum Pick {
     DeleteMark,
 }
 
-/// Part of an index line taken with the mouse.
+/// Part of an index line or a guard zone taken with the mouse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grab {
     Pivot,
     Line,
-    /// The mouse was pressed away from the line.
+    Start,
+    Stop,
+    Inner,
+    Outer,
+    /// The mouse was pressed away from everything.
     Nothing,
 }
 
@@ -73,12 +77,17 @@ impl RadarScreen {
         self.prompt = Some((text, c.ui.input(|i| i.time) + PROMPT_TIME));
     }
 
+    /// Whether a tool needs all the clicks on the picture.
+    pub(super) fn picture_is_taken(&self) -> bool {
+        self.picking.is_some() || self.tools.editing.is_some() || self.edited_zone.is_some()
+    }
+
     pub(super) fn draw_prompt(&mut self, c: &Canvas) {
         let help = match self.picking {
             Some(Pick::MarkerOrigin) => Some("CLICK ON THE NEW ORIGIN"),
             Some(Pick::AddMark) => Some("CLICK TO ADD A MARK"),
             Some(Pick::DeleteMark) => Some("CLICK ON THE MARK TO DELETE"),
-            None if self.tools.editing.is_some() => Some("IN EDIT MODE"),
+            None if self.picture_is_taken() => Some("IN EDIT MODE"),
             None => None,
         };
         let time = c.ui.input(|i| i.time);
@@ -226,7 +235,7 @@ impl RadarScreen {
             match grab {
                 Grab::Pivot => line.slide_to(locate(now)),
                 Grab::Line => line.turn_to(locate(now)),
-                Grab::Nothing => {}
+                _ => {}
             }
             self.grab = Some(grab);
         }
@@ -234,7 +243,7 @@ impl RadarScreen {
 
     /// Handles of the tools inside the video circle.
     pub(super) fn use_handles(&mut self, c: &mut Canvas, chart: &Chart, turn: f64) {
-        if self.picking.is_some() || self.tools.editing.is_some() {
+        if self.picture_is_taken() {
             return;
         }
         let locate = |at: Pos2| turned(chart.locate(at), -turn);
@@ -454,9 +463,23 @@ impl RadarScreen {
         };
 
         let range = format!("{:.2} NM", edited.offset.abs() / NM);
-        self.number_line(c, "RANGE", line(0), "RANGE", &range, Value::IndexRange);
+        self.number_line(
+            c,
+            "INDEX RANGE",
+            line(0),
+            "RANGE",
+            &range,
+            Value::IndexRange,
+        );
         let bearing = format::bearing(edited.bearing);
-        self.number_line(c, "BRG", line(1), &caption, &bearing, Value::IndexBearing);
+        self.number_line(
+            c,
+            "INDEX BRG",
+            line(1),
+            &caption,
+            &bearing,
+            Value::IndexBearing,
+        );
         c.pair(line(2), "RECIP", "", green);
         let back = format::bearing(edited.bearing + std::f64::consts::PI);
         c.pair(line(3), &caption, &back, green);
@@ -468,8 +491,9 @@ impl RadarScreen {
         }
     }
 
-    /// Menu line whose value is a number.
-    fn number_line(
+    /// Menu line whose value is a number. The name must differ from those of
+    /// the fields outside the menu.
+    pub(super) fn number_line(
         &mut self,
         c: &mut Canvas,
         name: &str,
@@ -478,8 +502,7 @@ impl RadarScreen {
         text: &str,
         value: Value,
     ) {
-        // Named after the menu, since the screen has other such fields.
-        let clicks = c.react(&format!("INDEX {name}"), r, Keys::Both);
+        let clicks = c.react(name, r, Keys::Both);
         let colour = if self.hold.adjusts(value) {
             c.palette.active
         } else {

@@ -561,3 +561,74 @@ fn arpa_menu_counts_and_cancels_targets() {
     right_click(&mut h, "ARPA");
     assert!(!screen(&h).arpa.shown);
 }
+
+#[test]
+fn guard_zones_are_edited_with_the_mouse() {
+    let mut h = transmitting();
+    let own = h.get_by_label("OWN SHIP").rect();
+    let at = move |bearing: f32, radii: f32| {
+        let radius = own.width() / 28.0 * 535.0 * radii;
+        let (sin, cos) = bearing.to_radians().sin_cos();
+        own.center() + vec2(sin, -cos) * radius
+    };
+    click(&mut h, "AZ");
+    click(&mut h, "EDIT 2");
+    // From 2 to 3 miles on the 6 mile scale: outer arc, start, then all.
+    drag(&mut h, at(20.0, 0.5), at(20.0, 0.75));
+    drag(&mut h, at(270.0, 0.5), at(315.0, 0.5));
+    drag(&mut h, at(40.0, 1.0 / 3.0), at(40.0, 0.25));
+    screenshot(&mut h, "zone_edit");
+    let zone = h.state().radar.zones[1];
+    assert!(!zone.on, "not while it is being edited");
+    assert!((zone.inner() / NM - 1.5).abs() < 0.03);
+    assert!((zone.outer() / NM - 4.0).abs() < 0.03);
+    assert!((zone.start.to_degrees() - 315.0).abs() < 0.5);
+    click(&mut h, "EXIT GUARD ZONES");
+    assert!(h.state().radar.zones[1].on);
+    assert!(
+        h.state().radar.tracker.tracks().is_empty(),
+        "clicks were edits"
+    );
+
+    sail(&mut h, 60.0);
+    screenshot(&mut h, "zone_alarm");
+    let alarms = &h.state().radar.alarms;
+    assert!(alarms.has(radar::AlarmKind::ZoneEntry, Some(1)));
+}
+
+#[test]
+fn alarms_are_acknowledged_and_listed() {
+    let mut h = transmitting();
+    // Meets own ship almost bow to bow.
+    h.state_mut().radar.settings.set_range_index(7);
+    h.run();
+    acquire(&mut h, "Opposé");
+    h.state_mut().radar.limits.tcpa = 3600.0;
+    h.state_mut().radar.limits.bow_range = 0.0;
+    sail(&mut h, 60.0);
+    assert!(h.state().radar.alarms.pending().is_some());
+    screenshot(&mut h, "alarm");
+    click(&mut h, "ALARMS");
+    assert!(h.state().radar.alarms.pending().is_none());
+    right_click(&mut h, "ALARMS");
+    screenshot(&mut h, "alarm_list");
+    click(&mut h, "menu CPA/TCPA 1");
+    assert_eq!(screen(&h).arpa.selected, Some(1));
+}
+
+#[test]
+fn limits_are_typed_in() {
+    let mut h = transmitting();
+    click(&mut h, "ARPA");
+    click(&mut h, "LIMITS & SETTINGS");
+    right_click(&mut h, "CPA LIMIT");
+    h.event(Event::Text("0.5".to_owned()));
+    h.key_press(Key::Enter);
+    h.run();
+    click(&mut h, "AUTODROP");
+    screenshot(&mut h, "limits");
+    assert_eq!(h.state().radar.limits.cpa, 0.5 * NM);
+    assert!(h.state().radar.autodrop);
+    click(&mut h, "EXIT LIMITS");
+    assert_eq!(screen(&h).page, Page::Arpa);
+}

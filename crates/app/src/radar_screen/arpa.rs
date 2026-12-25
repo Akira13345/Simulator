@@ -1,20 +1,28 @@
 //! Targets followed by the radar: acquisition, symbols and data.
 
+use std::time::Duration;
+
 use eframe::egui::{Align2, Pos2, Rect, Stroke, pos2, vec2};
-use radar::{Contact, Refusal, Scanner, Track};
+use radar::{Alarm, AlarmKind, Contact, Refusal, Scanner, Track};
 use sim::geo::{KNOT, NM};
 use sim::{Vec2, World};
 
 use super::canvas::{Canvas, Keys, area};
-use super::menu::Value;
+use super::menu::{Item, Limit, Menu, Value};
 use super::video::{self, Chart};
-use super::{MENU, RadarScreen, one_decimal};
+use super::{MENU, Page, RadarScreen, one_decimal};
 use crate::format;
 
 /// How close to a target the mouse must be, on the grid.
 const REACH: f32 = 16.0;
 /// Least distance searched for an echo around the cursor, in metres.
 const SHORTEST_REACH: f64 = 250.0;
+/// Vectors that do not match the motion go back to normal after this long.
+const VECTOR_TIMEOUT: f64 = 30.0;
+/// Most acknowledged alarms listed.
+const MOST_LISTED: usize = 6;
+/// Sound of a new alarm.
+const BUZZER: &str = "/System/Library/Sounds/Ping.aiff";
 /// Longest vectors, in minutes. Data beyond this are not shown either.
 pub const LONGEST_TIME: f64 = 99.0;
 
@@ -30,6 +38,14 @@ pub struct Arpa {
     pub vector_time: f64,
     /// Number of the target whose data are shown.
     pub selected: Option<usize>,
+    /// Vectors go back by themselves to the kind that suits the motion.
+    pub vector_timeout: bool,
+    /// Time from which the vectors have not matched the motion.
+    mismatch_since: Option<f64>,
+    /// New alarms are heard.
+    pub buzzer: bool,
+    /// Alarms already heard.
+    heard: u64,
 }
 
 impl Default for Arpa {
@@ -40,6 +56,10 @@ impl Default for Arpa {
             true_vectors: false,
             vector_time: 6.0,
             selected: None,
+            vector_timeout: false,
+            mismatch_since: None,
+            buzzer: false,
+            heard: 0,
         }
     }
 }
@@ -62,7 +82,7 @@ impl RadarScreen {
         world: &World,
         radar: &mut Scanner,
     ) {
-        if self.picking.is_some() || self.tools.editing.is_some() {
+        if self.picture_is_taken() {
             return;
         }
         let clicks = c.click_area("VIDEO", video::circle_area());
@@ -107,14 +127,21 @@ impl RadarScreen {
         if !self.arpa.shown {
             return;
         }
-        let stroke = Stroke::new(1.3, c.palette.target);
+        let green = Stroke::new(1.3, c.palette.target);
+        let red = Stroke::new(1.3, c.palette.danger);
+        let lit = blink(c);
         let own = radar.speed.velocity(world);
         if self.arpa.true_vectors {
-            self.draw_vector(c, chart, Vec2::ZERO, own, stroke);
+            self.draw_vector(c, chart, Vec2::ZERO, own, green);
         }
         for track in radar.tracker.tracks() {
             let contact = radar.contact(track, world);
             let at = chart.place(contact.position);
+            let alarm = radar.alarms.of(track.number());
+            let is_danger = [AlarmKind::Approach, AlarmKind::BowCrossing]
+                .iter()
+                .any(|&kind| radar.alarms.has(kind, Some(track.number())));
+            let stroke = if is_danger { red } else { green };
             if track.is_settled() {
                 let velocity = if self.arpa.true_vectors {
                     contact.velocity
@@ -126,17 +153,13 @@ impl RadarScreen {
             if !video::inside(at) {
                 continue;
             }
-            if track.is_lost() {
-                let corners = [
-                    vec2(0.0, -11.0),
-                    vec2(8.0, 0.0),
-                    vec2(0.0, 11.0),
-                    vec2(-8.0, 0.0),
-                ];
-                video::outline(c, &corners.map(|corner| at + corner), stroke, false);
-            } else if track.is_settled() {
+            // The symbol blinks until the alarm is acknowledged.
+            if let Some(alarm) = alarm.filter(|alarm| alarm.acknowledged || lit) {
+                draw_alarm(c, at, alarm.kind, red);
+            }
+            if track.is_settled() {
                 video::circle(c, at, 2.5, stroke);
-            } else {
+            } else if !track.is_lost() {
                 let square = Rect::from_center_size(at, vec2(22.0, 22.0));
                 let corners = [
                     square.left_top(),
@@ -181,6 +204,13 @@ impl RadarScreen {
         if clicks.left {
             self.arpa.true_vectors = !self.arpa.true_vectors;
         }
+        let time = c.ui.input(|i| i.time);
+        let since = *self.arpa.mismatch_since.get_or_insert(time);
+        if !mismatch {
+            self.arpa.mismatch_since = None;
+        } else if self.arpa.vector_timeout && time - since > VECTOR_TIMEOUT {
+            self.arpa.true_vectors = radar.trails.are_true();
+        }
         let r = area(1320.0, 137.0, 1487.0, 165.0);
         let time = format!("{:.1} MIN", self.arpa.vector_time);
         self.number_field(c, "VECTOR TIME", r, &time, 20.0, Value::VectorTime);
@@ -223,6 +253,136 @@ impl RadarScreen {
         if c.key(name, r, name, 21.0, Keys::Left).left {
             radar.tracker.cancel_all();
         }
+        let r = area(MENU.left(), 696.0, MENU.right(), 726.0);
+        let name = "LIMITS & SETTINGS";
+        if c.key(name, r, name, 21.0, Keys::Left).left {
+            self.page = Page::Limits;
+        }
+    }
+
+    pub(super) fn limits_menu(
+        &mut self,
+        c: &mut Canvas,
+        line: impl Fn(usize) -> Rect,
+        radar: &mut Scanner,
+    ) {
+        let on_off = |on| if on { "ON" } else { "OFF" };
+        if c.line("AUTODROP", line(0), on_off(radar.autodrop), Keys::Left)
+            .left
+        {
+            radar.autodrop = !radar.autodrop;
+        }
+        let timeout = on_off(self.arpa.vector_timeout);
+        if c.line("VECTOR TIMEOUT", line(1), timeout, Keys::Left).left {
+            self.arpa.vector_timeout = !self.arpa.vector_timeout;
+        }
+        for (row, limit) in Limit::ALL.into_iter().enumerate() {
+            let unit = if limit.is_time() { "MIN" } else { "NM" };
+            let value = Value::Limit(limit);
+            let text = format!("{:.1} {unit}", self.number(value, radar));
+            self.number_line(c, limit.name(), line(row + 3), limit.name(), &text, value);
+        }
+    }
+
+    /// Most important alarm, which a click acknowledges.
+    pub(super) fn alarm_box(&mut self, c: &mut Canvas, radar: &mut Scanner) {
+        let raised = radar.alarms.raised();
+        if raised != std::mem::replace(&mut self.arpa.heard, raised) && self.arpa.buzzer {
+            sound_buzzer();
+        }
+
+        let r = area(1196.0, 343.0, 1487.0, 384.0);
+        let clicks = c.react("ALARMS", r, Keys::Both);
+        let pending = radar.alarms.pending();
+        let acknowledged = radar.alarms.acknowledged().next().is_some();
+        let (text, colour) = match pending {
+            Some(alarm) => (alarm_name(alarm), c.palette.alarm),
+            None if acknowledged => ("ALARMS".to_owned(), c.palette.alarm),
+            None => ("NO ALARMS".to_owned(), c.palette.text),
+        };
+        c.frame(r, c.text_colour(clicks.hovered));
+        if pending.is_none() || blink(c) {
+            c.centred(r, &text, 31.0, colour);
+        }
+        if clicks.left {
+            radar.alarms.acknowledge();
+        }
+        if clicks.right {
+            self.hold.open(Menu::Alarms, c);
+        }
+    }
+
+    pub(super) fn alarm_items(&self, radar: &Scanner) -> Vec<Item> {
+        let listed = radar.alarms.acknowledged().take(MOST_LISTED);
+        let mut items: Vec<Item> = listed
+            .map(|alarm| Item::new(alarm_name(alarm), false))
+            .collect();
+        let buzzer = if self.arpa.buzzer { "ON" } else { "OFF" };
+        items.push(Item::new(format!("BUZZER {buzzer}"), false));
+        items
+    }
+
+    /// Shows the target of an alarm, or switches the buzzer.
+    pub(super) fn choose_alarm(&mut self, index: usize, radar: &Scanner) {
+        let alarm = radar.alarms.acknowledged().take(MOST_LISTED).nth(index);
+        match alarm {
+            Some(alarm) => self.arpa.selected = alarm.target.or(self.arpa.selected),
+            None => self.arpa.buzzer = !self.arpa.buzzer,
+        }
+    }
+}
+
+fn alarm_name(alarm: Alarm) -> String {
+    let name = match alarm.kind {
+        AlarmKind::BowCrossing => "BOW CROSS",
+        AlarmKind::Approach => "CPA/TCPA",
+        AlarmKind::ZoneEntry => "GZ ALARM",
+        AlarmKind::LostTarget => "LOST TARGET",
+        AlarmKind::TracksFull => "TRACKS FULL",
+    };
+    match alarm.target {
+        Some(number) => format!("{name} {number}"),
+        None => name.to_owned(),
+    }
+}
+
+/// Whether blinking things are visible now. Keeps the screen moving even
+/// when the exercise is paused.
+fn blink(c: &Canvas) -> bool {
+    let half = 0.5;
+    let time = c.ui.input(|i| i.time);
+    c.ui.ctx()
+        .request_repaint_after(Duration::from_secs_f64(half - time % half));
+    (time / half) as u64 % 2 == 0
+}
+
+/// Plays a beep without waiting for its end.
+fn sound_buzzer() {
+    std::thread::spawn(|| {
+        // Without sound the alarm still blinks, so a failure does not matter.
+        let _ = std::process::Command::new("afplay").arg(BUZZER).status();
+    });
+}
+
+/// Symbol around a target, depending on its alarm.
+fn draw_alarm(c: &Canvas, at: Pos2, kind: AlarmKind, stroke: Stroke) {
+    let shape = |corners: &[(f32, f32)]| {
+        let corners: Vec<Pos2> = corners.iter().map(|&(x, y)| at + vec2(x, y)).collect();
+        video::outline(c, &corners, stroke, false);
+    };
+    match kind {
+        AlarmKind::BowCrossing => {
+            for offset in [-4.0, 4.0] {
+                let ends = [at + vec2(offset, -15.0), at + vec2(offset, 15.0)];
+                video::line(c, ends, stroke, false);
+                let ends = [at + vec2(-15.0, offset), at + vec2(15.0, offset)];
+                video::line(c, ends, stroke, false);
+            }
+        }
+        AlarmKind::Approach => shape(&[(0.0, -18.0), (16.0, 11.0), (-16.0, 11.0)]),
+        AlarmKind::ZoneEntry => shape(&[(0.0, 18.0), (16.0, -11.0), (-16.0, -11.0)]),
+        AlarmKind::LostTarget => shape(&[(0.0, -17.0), (11.0, 0.0), (0.0, 17.0), (-11.0, 0.0)]),
+        AlarmKind::TracksFull => {}
     }
 }
 

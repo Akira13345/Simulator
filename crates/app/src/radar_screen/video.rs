@@ -161,14 +161,21 @@ pub fn circle(c: &Canvas, centre: Pos2, radius: f32, stroke: Stroke) {
             .circle_stroke(c.to_screen(centre), radius * c.scale(), stroke);
         return;
     }
+    arc(c, centre, radius, 0.0, std::f64::consts::TAU, stroke);
+}
+
+/// Part of a circle, going clockwise from an angle measured from the top.
+pub fn arc(c: &Canvas, centre: Pos2, radius: f32, start: f64, width: f64, stroke: Stroke) {
+    let steps = (width / std::f64::consts::TAU * f64::from(ARC_STEPS)).ceil() as u32;
     let mut run: Vec<Pos2> = Vec::new();
-    for step in 0..=ARC_STEPS {
-        let (sin, cos) = (step as f32 / ARC_STEPS as f32 * std::f32::consts::TAU).sin_cos();
-        let point = centre + vec2(sin, cos) * radius;
+    for step in 0..=steps {
+        let angle = start + width * f64::from(step) / f64::from(steps.max(1));
+        let (sin, cos) = (angle as f32).sin_cos();
+        let point = centre + vec2(sin, -cos) * radius;
         if inside(point) {
             run.push(c.to_screen(point));
         }
-        if !inside(point) || step == ARC_STEPS {
+        if !inside(point) || step == steps {
             c.add(Shape::line(std::mem::take(&mut run), stroke));
         }
     }
