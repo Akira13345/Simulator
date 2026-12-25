@@ -18,7 +18,7 @@ cargo run --release
 |---|---|
 | B | Passerelle : vue extérieure, radar et conduite ensemble |
 | V, C, R | Vue extérieure, écran de conduite ou radar en grand |
-| I | Vue de dessus, en attendant l'écran instructeur |
+| I | Instructeur : exercices, carte, météo et pannes |
 | J | Jumelles, dans la vue extérieure |
 | ↑ ↓ | Télégraphe machine |
 | ← → | Barre, par pas de 5° |
@@ -42,6 +42,23 @@ restent toujours visibles, et les boutons du bas appellent les panneaux.
 
 Laisser la souris sur un bouton affiche une explication en français. Les feux du
 navire sont éteints au départ : les allumer dans **Signals** la nuit et par brume.
+
+### Exercices
+
+L'écran **Instructeur** (touche I) propose douze exercices prêts, dont onze
+d'anticollision, et un exercice surprise tiré au hasard. **Commencer** lance
+l'exercice sur la passerelle, radar en marche ; **Préparer** le charge en pause pour
+le modifier avant.
+
+- Clic droit sur la carte : ajouter un navire, au besoin en route de collision
+- Glisser un navire, un point de route ou une averse pour le déplacer
+- Onglet **Navire** : type, état, cap, vitesse, respect des règles de barre, AIS
+- Onglets **Météo** et **Pannes** : utilisables aussi pendant l'exercice
+- Tableau du bas : CPA et TCPA vrais, et passage au plus près de chaque navire
+
+Le bouton **Exercice**, en bas de l'écran, affiche la consigne, le bilan et le corrigé.
+Les exercices enregistrés sont des fichiers texte, dans
+`~/Library/Application Support/Simulator/Exercises`.
 
 Dans la vue extérieure, faire glisser l'image pour tourner la tête, ou choisir un
 côté dans la barre du haut. On peut aussi se placer sur un aileron. L'échelle du

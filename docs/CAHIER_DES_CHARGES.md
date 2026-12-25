@@ -62,7 +62,7 @@ Une seule application, une touche par écran, et un mode écran partagé.
 - HDG, MAG, COG, SOG, SET, DRIFT, ROT, RAD, angle de barre, tours, vent
 - Panneaux Info Card, Man. Info, Instrum (pilote automatique, loch), Signals, Alarms
 - Écran partagé en trois : vue extérieure, radar, conduite
-- Plus tard : profondeur avec le Pas-de-Calais, pannes avec l'écran instructeur
+- Plus tard : profondeur avec le Pas-de-Calais, autres pannes de machine
 - Physique : inertie, giration, perte de vitesse en virage, distance d'arrêt, vent, courant
 
 ## 5. Vue extérieure (Élève p. 30-32)
@@ -94,11 +94,13 @@ avec couleurs, voyants et rythmes de feux.
 
 ## 6. Instructeur (Instr. ch. 2 et 3)
 
-- Carte de la zone : placer son navire, les cibles et les bouées
+- Carte de la zone : placer son navire et les cibles (les bouées viendront avec le Pas-de-Calais)
 - Cible : type, cap, vitesse, route par points
 - Météo : vent, courant, mer, visibilité, pluie, heure
 - Lancer, pause, accélérer, modifier une cible pendant l'exercice
-- Pannes radar : pas de signal, panne ARPA, interférences, bruit
+- Pannes : machine, barre, AIS ; radar : pas de signal, panne ARPA, interférences, bruit
+- Chaque cible respecte les règles de barre, ou garde sa route quoi qu'il arrive
+- Bilan : CPA et TCPA vrais, passage au plus près, abordage
 - Sauvegarder et charger un exercice
 - Exercices prêts à l'emploi : rattrapant (règle 13), face à face (règle 14),
   croisement (règle 15), visibilité réduite (règle 19), trafic dense

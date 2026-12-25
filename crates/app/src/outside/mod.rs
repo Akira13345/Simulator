@@ -13,12 +13,13 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Key, Layout, Painter, Panel, Pos2, Rect, RichText, Sense,
-    Slider, Ui, pos2, vec2,
+    Ui, pos2, vec2,
 };
-use sim::geo::{KNOT, NM, wrap_tau};
-use sim::{Condition, Vec2, World};
+use sim::geo::wrap_tau;
+use sim::{Vec2, World};
 
 use crate::format;
+use crate::instructor::weather;
 use camera::Eye;
 use light::{Light, Rgb};
 use waves::Sea;
@@ -129,7 +130,7 @@ impl OutsideView {
                 .resizable(false)
                 .collapsible(false)
                 .show(ui.ctx(), |ui| {
-                    conditions(world, ui);
+                    weather(world, ui);
                     ui.separator();
                     ui.weak(format!("{:.0} images par seconde", 1.0 / self.pace));
                 });
@@ -206,82 +207,6 @@ fn readings(world: &World) -> String {
         format::knots(own.speed_through_water()),
         format::sided(own.rudder().to_degrees(), "°"),
     )
-}
-
-/// Weather and time, until the instructor has a screen of their own.
-fn conditions(world: &mut World, ui: &mut Ui) {
-    ui.set_min_width(300.0);
-    let mut hour = world.time_of_day() / 3600.0;
-    let clock = |hour: f64, _| {
-        let minutes = (hour * 60.0).round() as u32;
-        format!("{:02} h {:02}", minutes / 60, minutes % 60)
-    };
-    let slider = Slider::new(&mut hour, 0.0..=23.99)
-        .custom_formatter(clock)
-        .text("Heure UTC");
-    if ui.add(slider).changed() {
-        world.start_time = hour * 3600.0 - world.time();
-    }
-    let environment = &mut world.environment;
-    let mut miles = environment.visibility / NM;
-    let slider = Slider::new(&mut miles, 0.1..=30.0)
-        .logarithmic(true)
-        .suffix(" NM")
-        .text("Visibilité");
-    if ui.add(slider).changed() {
-        environment.visibility = miles * NM;
-    }
-    let mut knots = environment.wind_speed / KNOT;
-    let slider = Slider::new(&mut knots, 0.0..=55.0)
-        .fixed_decimals(0)
-        .suffix(" nd")
-        .text("Vent");
-    if ui.add(slider).changed() {
-        environment.wind_speed = knots * KNOT;
-    }
-    let mut from = environment.wind_from.to_degrees().round();
-    let slider = Slider::new(&mut from, 0.0..=359.0)
-        .fixed_decimals(0)
-        .suffix("°")
-        .text("Vent venant du");
-    if ui.add(slider).changed() {
-        environment.wind_from = from.to_radians();
-    }
-
-    ui.separator();
-    for (number, target) in world.targets.iter_mut().enumerate() {
-        let mut chosen = target.condition();
-        egui::ComboBox::new(("status", number), &target.name)
-            .width(210.0)
-            .height(420.0)
-            .selected_text(condition_name(chosen))
-            .show_ui(ui, |ui| {
-                for condition in Condition::ALL {
-                    ui.selectable_value(&mut chosen, condition, condition_name(condition));
-                }
-            });
-        if chosen != target.condition() {
-            target.set_condition(chosen);
-        }
-    }
-}
-
-fn condition_name(condition: Condition) -> &'static str {
-    match condition {
-        Condition::UnderWay => "Au moteur",
-        Condition::Sailing => "À la voile",
-        Condition::Trawling => "En pêche au chalut",
-        Condition::Fishing => "En pêche, autre engin",
-        Condition::Towing { long: false } => "Remorque, 200 m ou moins",
-        Condition::Towing { long: true } => "Remorque, plus de 200 m",
-        Condition::Towed { long: false } => "Remorqué, 200 m ou moins",
-        Condition::Towed { long: true } => "Remorqué, plus de 200 m",
-        Condition::NotUnderCommand => "Non maître de sa manœuvre",
-        Condition::RestrictedManoeuvrability => "Manœuvre restreinte",
-        Condition::ConstrainedByDraught => "Handicapé par son tirant d'eau",
-        Condition::AtAnchor => "Au mouillage",
-        Condition::Aground => "Échoué",
-    }
 }
 
 /// True bearings along the top of the view, to take a bearing by eye.
