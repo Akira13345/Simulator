@@ -137,6 +137,7 @@ fn steering(sim: &mut Simulator, ui: &mut Ui) {
                 *rudder = 0.0;
             }
         }
+        SteeringMode::NonFollowUp { .. } => {}
         SteeringMode::Autopilot { heading } => {
             let mut degrees = heading.to_degrees().round().rem_euclid(360.0);
             let before = degrees;

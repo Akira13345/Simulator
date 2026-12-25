@@ -21,6 +21,7 @@ pub fn open_sea(model: ShipModel) -> World {
     world.environment = Environment {
         wind_from: 240f64.to_radians(),
         wind_speed: 16.0 * KNOT,
+        variation: -3f64.to_radians(),
         ..Environment::default()
     };
     world.showers = vec![Shower {
