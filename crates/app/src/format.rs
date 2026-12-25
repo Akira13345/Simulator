@@ -11,7 +11,7 @@ pub fn bearing(radians: f64) -> String {
 pub fn knots(metres_per_second: f64) -> String {
     // Adding zero turns "-0.0" into "0.0".
     let tenths = (metres_per_second / KNOT * 10.0).round() + 0.0;
-    format!("{:.1} kn", tenths / 10.0)
+    format!("{:.1} nd", tenths / 10.0)
 }
 
 /// Signed value followed by the side it points to.
@@ -60,8 +60,8 @@ mod tests {
 
     #[test]
     fn small_negative_speed_has_no_sign() {
-        assert_eq!(knots(-0.001), "0.0 kn");
-        assert_eq!(knots(-5.0 * KNOT), "-5.0 kn");
+        assert_eq!(knots(-0.001), "0.0 nd");
+        assert_eq!(knots(-5.0 * KNOT), "-5.0 nd");
     }
 
     #[test]

@@ -7,10 +7,13 @@ use sim::{ShipModel, SteeringMode, World};
 use radar::Scanner;
 
 use crate::conning::{Conning, Playing};
+use crate::debrief::{After, Debrief};
+use crate::exercise::{Exercise, Ready, file, library};
+use crate::instructor::{Instructor, Request};
 use crate::outside::OutsideView;
 use crate::radar_screen::RadarScreen;
+use crate::session_bar;
 use crate::split::Split;
-use crate::{exercise, plan_view, session_bar};
 
 /// Speeds at which an exercise can be played.
 pub const RATES: [u32; 4] = [1, 2, 5, 10];
@@ -26,7 +29,6 @@ pub enum Screen {
     Outside,
     Conning,
     Radar,
-    /// View from above, until the instructor has a real screen.
     Instructor,
 }
 
@@ -38,14 +40,19 @@ pub struct Simulator {
     pub conning: Conning,
     pub split: Split,
     pub world: World,
+    /// Exercise being played, with the situation at its start.
+    pub exercise: Exercise,
+    /// What made this exercise, when it is a built-in one.
+    pub source: Option<Ready>,
+    pub instructor: Instructor,
+    pub debrief: Debrief,
     pub paused: bool,
     pub rate: u32,
-    /// Radius of the plan view, as an index in its list of ranges.
-    pub plan_range: usize,
 }
 
 impl Default for Simulator {
     fn default() -> Self {
+        let exercise = library::open_sea(ShipModel::Container);
         Self {
             screen: Screen::Bridge,
             radar: Scanner::default(),
@@ -53,10 +60,13 @@ impl Default for Simulator {
             outside: OutsideView::default(),
             conning: Conning::default(),
             split: Split::default(),
-            world: exercise::open_sea(ShipModel::Container),
+            world: exercise.world.clone(),
+            exercise,
+            source: Some(library::open_sea),
+            instructor: Instructor::default(),
+            debrief: Debrief::default(),
             paused: false,
             rate: 1,
-            plan_range: plan_view::DEFAULT_RANGE,
         }
     }
 }
@@ -65,20 +75,61 @@ impl Simulator {
     /// Advances the exercise by `elapsed` seconds of real time.
     pub fn advance(&mut self, elapsed: f64) {
         if !self.paused {
+            self.remember_start();
+            let was_safe = self.world.collision().is_none();
             self.world
                 .advance(elapsed.min(LONGEST_FRAME) * f64::from(self.rate));
+            // Time to understand what happened.
+            self.paused = was_safe && self.world.collision().is_some();
         }
         self.radar.update(&self.world);
         self.conning.update(&self.world, self.playing());
     }
 
-    /// Starts the exercise again with the given ship, in the same weather and
-    /// at the same time of day.
+    /// What is changed before the start belongs to the exercise.
+    fn remember_start(&mut self) {
+        if self.world.time() == 0.0 {
+            self.exercise.world = self.world.clone();
+        }
+    }
+
+    /// Goes back to the start of the exercise, with the given ship.
     pub fn restart(&mut self, model: ShipModel) {
-        let previous = std::mem::replace(&mut self.world, exercise::open_sea(model));
-        self.world.environment = previous.environment;
-        self.world.start_time = previous.start_time;
+        self.remember_start();
+        let present = self.exercise.world.own.model();
+        if model != present {
+            // The ships of a built-in exercise are placed for each own ship,
+            // unless the instructor has changed something.
+            let made = self.source.map(|make| (make(present), make(model)));
+            let untouched =
+                made.filter(|(before, _)| file::write(before) == file::write(&self.exercise));
+            self.exercise = match untouched {
+                Some((_, exercise)) => exercise,
+                None => self.exercise.clone().with_ship(model),
+            };
+        }
+        self.begin();
+    }
+
+    /// Puts everything as it is at the start of the exercise.
+    fn begin(&mut self) {
+        self.world = self.exercise.world.clone();
+        self.radar.restart();
         self.conning.restart();
+        self.debrief.restart();
+    }
+
+    fn load(&mut self, exercise: Exercise, source: Option<Ready>, play: bool) {
+        self.exercise = exercise;
+        self.source = source;
+        self.begin();
+        self.instructor.restart();
+        self.rate = 1;
+        self.paused = !play;
+        if play {
+            self.radar.settings.transmitting = true;
+            self.screen = Screen::Bridge;
+        }
     }
 
     fn playing(&self) -> Playing {
@@ -92,6 +143,14 @@ impl Simulator {
         self.shortcuts(ui);
         session_bar::show(self, ui);
         self.show(self.screen, ui);
+        match self.debrief.show(&self.world, &self.exercise, ui.ctx()) {
+            Some(After::Restart) => {
+                self.restart(self.world.own.model());
+                self.paused = false;
+            }
+            Some(After::Continue) => self.paused = false,
+            None => {}
+        }
     }
 
     fn show(&mut self, screen: Screen, ui: &mut egui::Ui) {
@@ -110,7 +169,17 @@ impl Simulator {
                 let camera = &mut self.outside.camera;
                 self.conning.show(&mut self.world, camera, playing, ui);
             }
-            Screen::Instructor => plan_view::show(self, ui),
+            Screen::Instructor => {
+                let request = self.instructor.show(&mut self.world, &self.exercise, ui);
+                if let Some(Request::Load {
+                    exercise,
+                    source,
+                    play,
+                }) = request
+                {
+                    self.load(*exercise, source, play);
+                }
+            }
             Screen::Radar => {
                 if self.radar_screen.show(&self.world, &mut self.radar, ui) {
                     self.screen = Screen::Bridge;

@@ -1,12 +1,13 @@
 //! Desktop application: windows, instruments and controls.
 
 mod conning;
+mod debrief;
 mod exercise;
 mod format;
+mod instructor;
 #[cfg(test)]
 mod monkey;
 mod outside;
-mod plan_view;
 mod radar_screen;
 mod session_bar;
 mod simulator;

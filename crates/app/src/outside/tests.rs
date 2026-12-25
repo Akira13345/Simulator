@@ -1,4 +1,3 @@
-use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -289,14 +288,6 @@ fn conditions_are_kept_when_starting_again() {
     h.run();
     assert!(h.query_all_by_label("Visibilité").count() > 0);
     screenshot(&mut h, "outside_conditions");
-    h.get_by_role_and_label(Role::ComboBox, "Traversier")
-        .click();
-    h.run();
-    h.get_by_label("Au mouillage").click();
-    h.run();
-    let crossing = &h.state().world.targets[1];
-    assert_eq!(crossing.condition(), Condition::AtAnchor);
-    assert_eq!(crossing.speed(), 0.0);
     h.get_by_label("Recommencer").click();
     h.run();
     assert_eq!(h.state().world.environment.visibility, 2.0 * NM);

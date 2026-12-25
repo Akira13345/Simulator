@@ -4,6 +4,7 @@ use eframe::egui::{Align, ComboBox, Layout, Panel, Ui};
 use sim::ShipModel;
 
 use crate::format;
+use crate::instructor::model_name;
 use crate::simulator::{RATES, Screen, Simulator};
 
 const SCREENS: [(Screen, &str, &str); 5] = [
@@ -13,6 +14,9 @@ const SCREENS: [(Screen, &str, &str); 5] = [
     (Screen::Radar, "Radar", "R"),
     (Screen::Instructor, "Instructeur", "I"),
 ];
+
+/// Width taken by the position and what follows it.
+const ROOM: f32 = 600.0;
 
 pub fn show(sim: &mut Simulator, ui: &mut Ui) {
     Panel::bottom("session").show(ui, |ui| contents(sim, ui));
@@ -34,10 +38,15 @@ fn contents(sim: &mut Simulator, ui: &mut Ui) {
             ui.selectable_value(&mut sim.rate, rate, format!("×{rate}"));
         }
         ui.separator();
+        ui.toggle_value(&mut sim.debrief.open, "Exercice")
+            .on_hover_text("Consigne, bilan et corrigé");
         ui.monospace(format::clock(sim.world.time()));
-        ui.separator();
-        let position = sim.world.frame.to_geo(sim.world.own.position());
-        ui.monospace(format::position(position));
+        // The position goes first when the window is narrow.
+        if ui.available_width() > ROOM {
+            ui.separator();
+            let position = sim.world.frame.to_geo(sim.world.own.position());
+            ui.monospace(format::position(position));
+        }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let current = sim.world.own.model();
@@ -46,10 +55,10 @@ fn contents(sim: &mut Simulator, ui: &mut Ui) {
                 sim.restart(current);
             }
             ComboBox::from_id_salt("own ship")
-                .selected_text(ship_name(current))
+                .selected_text(model_name(current))
                 .show_ui(ui, |ui| {
                     for model in ShipModel::ALL {
-                        ui.selectable_value(&mut chosen, model, ship_name(model));
+                        ui.selectable_value(&mut chosen, model, model_name(model));
                     }
                 })
                 .response
@@ -60,12 +69,4 @@ fn contents(sim: &mut Simulator, ui: &mut Ui) {
         });
     });
     ui.add_space(4.0);
-}
-
-fn ship_name(model: ShipModel) -> &'static str {
-    match model {
-        ShipModel::Container => "Porte-conteneurs 300 m",
-        ShipModel::Bulk => "Vraquier 225 m",
-        ShipModel::Ferry => "Ferry 185 m",
-    }
 }

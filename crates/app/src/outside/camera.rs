@@ -283,7 +283,7 @@ mod tests {
     use crate::exercise;
 
     fn at_sea() -> World {
-        let mut world = exercise::open_sea(ShipModel::Container);
+        let mut world = exercise::library::open_sea(ShipModel::Container).world;
         world.environment.wind_speed = 0.0;
         world
     }
