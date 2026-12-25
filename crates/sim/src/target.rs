@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use crate::ais::Identity;
 use crate::environment::Environment;
 use crate::geo::{NM, Vec2, wrap_pi, wrap_tau};
+use crate::signals::Condition;
 
 /// Radius of a target's turns, in ship lengths.
 const TURN_RADIUS: f64 = 2.5;
@@ -73,6 +74,7 @@ pub struct Target {
     pub ordered_speed: f64,
     /// What its transponder says; `None` without a transponder.
     pub ais: Option<Identity>,
+    condition: Condition,
     position: Vec2,
     heading: f64,
     turn_rate: f64,
@@ -102,6 +104,7 @@ impl Target {
             plan,
             ordered_speed: speed,
             ais: None,
+            condition: Condition::usual(kind),
             position,
             heading: wrap_tau(heading),
             turn_rate: 0.0,
@@ -111,9 +114,28 @@ impl Target {
     }
 
     /// Fits the target with a transponder.
-    pub fn with_ais(mut self, identity: Identity) -> Self {
+    pub fn with_ais(mut self, mut identity: Identity) -> Self {
+        identity.status = self.condition.nav_status();
         self.ais = Some(identity);
         self
+    }
+
+    /// What the target is doing, shown by her lights and shapes.
+    pub fn condition(&self) -> Condition {
+        self.condition
+    }
+
+    /// Changes what the target is doing, and what her transponder says.
+    pub fn set_condition(&mut self, condition: Condition) {
+        self.condition = condition;
+        if let Some(identity) = &mut self.ais {
+            identity.status = condition.nav_status();
+        }
+        if condition.is_fixed() {
+            self.speed = 0.0;
+            self.turn_rate = 0.0;
+            self.ground_velocity = Vec2::ZERO;
+        }
     }
 
     pub fn position(&self) -> Vec2 {
@@ -141,6 +163,9 @@ impl Target {
 
     /// Moves the target forward by `dt` seconds.
     pub fn step(&mut self, dt: f64, env: &Environment) {
+        if self.condition.is_fixed() {
+            return;
+        }
         let ordered = self.ordered_heading(env);
         let radius = TURN_RADIUS * self.kind.dimensions().0;
         let turn = self.speed.abs() / radius * dt;
@@ -192,6 +217,7 @@ fn heading_made_good(course: f64, speed: f64, current: Vec2) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ais::NavStatus;
     use crate::geo::KNOT;
 
     const DT: f64 = 0.1;
@@ -214,6 +240,25 @@ mod tests {
         run(&mut t, 3600.0, &Environment::default());
         assert!((t.position().x - 12.0 * NM).abs() < 1.0);
         assert!(t.position().y.abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_anchored_ship_stays_where_she_is() {
+        let heading = Plan::Heading(0.0);
+        let mut t = Target::new("A", VesselKind::Bulk, Vec2::ZERO, heading, 5.0)
+            .with_ais(Identity::imaginary(1));
+        t.set_condition(Condition::AtAnchor);
+        let current = Environment {
+            current_drift: 1.0,
+            ..Environment::default()
+        };
+        run(&mut t, 60.0, &current);
+        assert_eq!(t.position(), Vec2::ZERO);
+        assert_eq!(t.velocity(), Vec2::ZERO);
+        assert_eq!(t.ais.as_ref().map(|a| a.status), Some(NavStatus::AtAnchor));
+        t.set_condition(Condition::UnderWay);
+        run(&mut t, 600.0, &Environment::default());
+        assert!((t.speed() - 5.0).abs() < 1e-9, "she sails again");
     }
 
     #[test]

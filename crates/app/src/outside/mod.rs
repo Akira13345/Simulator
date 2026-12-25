@@ -1,6 +1,7 @@
 //! What is seen from the bridge, without the bridge itself.
 
 mod camera;
+mod fleet;
 mod gpu;
 mod light;
 mod models;
@@ -15,12 +16,11 @@ use eframe::egui::{
     Slider, Ui, pos2, vec2,
 };
 use sim::geo::{KNOT, NM, wrap_tau};
-use sim::{Vec2, World};
+use sim::{Condition, Vec2, World};
 
 use crate::format;
-use camera::{Axes, Camera, Eye, Place};
+use camera::{Camera, Eye, Place};
 use light::{Light, Rgb};
-use models::Model;
 use waves::Sea;
 
 pub use gpu::install;
@@ -48,6 +48,8 @@ const PLACES: [(&str, Place); 3] = [
 #[derive(Debug, Default)]
 pub struct OutsideView {
     pub camera: Camera,
+    /// Whether the weather can be changed.
+    conditions: bool,
 }
 
 fn with(colour: Rgb, last: f32) -> [f32; 4] {
@@ -106,56 +108,6 @@ fn scene(world: &World, eye: &Eye, picture_height: f64) -> gpu::Scene {
     }
 }
 
-/// Colours of the hulls, picked from the name of each ship.
-const PAINTS: [Rgb; 6] = [
-    [0.10, 0.16, 0.30],
-    [0.12, 0.12, 0.13],
-    [0.42, 0.12, 0.10],
-    [0.10, 0.30, 0.26],
-    [0.16, 0.34, 0.52],
-    [0.36, 0.36, 0.38],
-];
-
-/// Own ship then the others, as seen by the eyes.
-fn fleet(world: &World, eye: &Eye) -> Vec<(Model, gpu::Ship)> {
-    let place = |position: Vec2, axes: Axes, paint: Rgb, wake: [f64; 4]| {
-        let from_eye = position - eye.position;
-        gpu::Ship {
-            right: narrow(axes.right, from_eye.x),
-            ahead: narrow(axes.ahead, from_eye.y),
-            up: narrow(axes.up, -eye.height),
-            paint: with(paint, 1.0),
-            wake: wake.map(|v| v as f32),
-        }
-    };
-    let wake = |(length, beam): (f64, f64), speed: f64, turn_rate: f64| {
-        let strength = (speed.abs() / 9.0).min(1.0);
-        let bend = turn_rate / speed.abs().max(1.0);
-        [beam / 2.0, length, strength, bend.clamp(-0.01, 0.01)]
-    };
-    let own = &world.own;
-    let size = (own.particulars().length, own.particulars().beam);
-    let mine = place(
-        own.position(),
-        eye.deck,
-        PAINTS[0],
-        wake(size, own.speed_through_water(), own.rate_of_turn()),
-    );
-    let others = world.targets.iter().map(|target| {
-        let letters = target.name.bytes().map(usize::from).sum::<usize>();
-        let ship = place(
-            target.position(),
-            Axes::level(target.heading()),
-            PAINTS[letters % PAINTS.len()],
-            wake(target.kind.dimensions(), target.speed(), target.turn_rate()),
-        );
-        (Model::Vessel(target.kind), ship)
-    });
-    std::iter::once((Model::Own(own.model()), mine))
-        .chain(others)
-        .collect()
-}
-
 impl OutsideView {
     pub fn show(&mut self, world: &mut World, rate: u32, ui: &mut Ui) {
         if ui.input(|i| i.key_pressed(Key::J)) && !ui.ctx().egui_wants_keyboard_input() {
@@ -166,6 +118,14 @@ impl OutsideView {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.picture(world, rate, ui));
+        if self.conditions {
+            egui::Window::new("Conditions de l'exercice")
+                .open(&mut self.conditions)
+                .anchor(Align2::RIGHT_TOP, vec2(-12.0, 72.0))
+                .resizable(false)
+                .collapsible(false)
+                .show(ui.ctx(), |ui| conditions(world, ui));
+        }
     }
 
     fn bar(&mut self, world: &mut World, ui: &mut Ui) {
@@ -189,7 +149,7 @@ impl OutsideView {
                 self.camera.take_binoculars(!self.camera.binoculars());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.menu_button("Conditions", |ui| conditions(world, ui));
+                ui.toggle_value(&mut self.conditions, "Conditions");
                 ui.label(RichText::new(readings(world)).monospace());
             });
         });
@@ -218,7 +178,11 @@ impl OutsideView {
         let eye = self.camera.eye(world, aspect, f64::from(rate));
         let height = gpu::picture_size(rect, ui.ctx().pixels_per_point())[1];
         let scene = scene(world, &eye, f64::from(height));
-        painter.add(gpu::view(rect, scene, fleet(world, &eye)));
+        painter.add(gpu::view(
+            rect,
+            scene,
+            fleet::fleet(world, &eye, &self.camera),
+        ));
         let heading = world.own.heading();
         bearing_scale(&painter, rect, heading, heading + self.camera.yaw(), &eye);
     }
@@ -273,6 +237,41 @@ fn conditions(world: &mut World, ui: &mut Ui) {
         .text("Vent venant du");
     if ui.add(slider).changed() {
         environment.wind_from = from.to_radians();
+    }
+
+    ui.separator();
+    for (number, target) in world.targets.iter_mut().enumerate() {
+        let mut chosen = target.condition();
+        egui::ComboBox::new(("status", number), &target.name)
+            .width(210.0)
+            .height(420.0)
+            .selected_text(condition_name(chosen))
+            .show_ui(ui, |ui| {
+                for condition in Condition::ALL {
+                    ui.selectable_value(&mut chosen, condition, condition_name(condition));
+                }
+            });
+        if chosen != target.condition() {
+            target.set_condition(chosen);
+        }
+    }
+}
+
+fn condition_name(condition: Condition) -> &'static str {
+    match condition {
+        Condition::UnderWay => "Au moteur",
+        Condition::Sailing => "À la voile",
+        Condition::Trawling => "En pêche au chalut",
+        Condition::Fishing => "En pêche, autre engin",
+        Condition::Towing { long: false } => "Remorque, 200 m ou moins",
+        Condition::Towing { long: true } => "Remorque, plus de 200 m",
+        Condition::Towed { long: false } => "Remorqué, 200 m ou moins",
+        Condition::Towed { long: true } => "Remorqué, plus de 200 m",
+        Condition::NotUnderCommand => "Non maître de sa manœuvre",
+        Condition::RestrictedManoeuvrability => "Manœuvre restreinte",
+        Condition::ConstrainedByDraught => "Handicapé par son tirant d'eau",
+        Condition::AtAnchor => "Au mouillage",
+        Condition::Aground => "Échoué",
     }
 }
 

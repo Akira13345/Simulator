@@ -1,9 +1,10 @@
+use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use sim::geo::{KNOT, NM};
 use sim::target::Plan;
-use sim::{ShipModel, Target, Vec2, VesselKind};
+use sim::{Condition, ShipModel, Target, Vec2, VesselKind};
 
 use crate::simulator::{Screen, Simulator};
 use crate::testing::{harness, screenshot};
@@ -77,6 +78,69 @@ fn own_ship_is_seen_from_her_bridge() {
         h.run();
         screenshot(&mut h, &format!("outside_own_{name}_aft"));
     }
+}
+
+/// Vessels abreast in several conditions, crossing or coming closer.
+fn abreast(list: &[(VesselKind, Condition)], heading: f64) -> Vec<Target> {
+    let middle = (list.len() as f64 - 1.0) / 2.0;
+    let place = |(number, &(kind, condition)): (usize, &(VesselKind, Condition))| {
+        let mut target = vessel(kind, 1100.0, (number as f64 - middle) * 260.0, heading);
+        target.set_condition(condition);
+        target
+    };
+    list.iter().enumerate().map(place).collect()
+}
+
+#[test]
+fn lights_and_shapes_tell_the_condition() {
+    let (bulk, tug) = (VesselKind::Bulk, VesselKind::Tug);
+    let list = [
+        (bulk, Condition::RestrictedManoeuvrability),
+        (tug, Condition::Towing { long: true }),
+        (bulk, Condition::ConstrainedByDraught),
+        (VesselKind::Fishing, Condition::Trawling),
+        (bulk, Condition::NotUnderCommand),
+        (VesselKind::Tanker, Condition::Aground),
+    ];
+    for (name, hour, heading, side) in [
+        ("ahead_left", 0.0, 180.0, -20f64),
+        ("ahead_right", 0.0, 180.0, 20.0),
+        ("abeam_left", 0.0, 90.0, -20.0),
+        ("abeam_right", 0.0, 90.0, 20.0),
+        ("astern_left", 0.0, 0.0, -20.0),
+        ("dusk", 19.6, 200.0, -20.0),
+        ("day_left", 14.0, 200.0, -20.0),
+        ("day_right", 14.0, 200.0, 20.0),
+    ] {
+        let mut h = outside(|s| {
+            s.restart(ShipModel::Ferry);
+            s.world.start_time = hour * 3600.0;
+            s.world.targets = abreast(&list, heading);
+            s.outside.camera.face(side.to_radians());
+            s.outside.camera.take_binoculars(true);
+            s.outside.camera.change_zoom(0.1);
+        });
+        screenshot(&mut h, &format!("outside_signals_{name}"));
+    }
+}
+
+#[test]
+fn a_masthead_light_is_seen_as_far_as_required() {
+    let seen_at = |miles: f64| {
+        let picture = |lit: bool| {
+            let mut h = outside(|s| {
+                s.world.start_time = 0.0;
+                let target = vessel(VesselKind::Tanker, miles * NM, 0.0, 180.0);
+                s.world.targets = if lit { vec![target] } else { Vec::new() };
+            });
+            h.render().expect("the view can be drawn")
+        };
+        let (with, without) = (picture(true), picture(false));
+        let mut pairs = with.pixels().zip(without.pixels());
+        pairs.any(|(a, b)| a.0[1] > b.0[1].saturating_add(25))
+    };
+    assert!(seen_at(5.8));
+    assert!(!seen_at(8.0));
 }
 
 /// Part of the picture that changes when a ship is added.
@@ -225,8 +289,14 @@ fn conditions_are_kept_when_starting_again() {
     h.run();
     assert!(h.query_all_by_label("Visibilité").count() > 0);
     screenshot(&mut h, "outside_conditions");
-    h.key_press(Key::Escape);
+    h.get_by_role_and_label(Role::ComboBox, "Traversier")
+        .click();
     h.run();
+    h.get_by_label("Au mouillage").click();
+    h.run();
+    let crossing = &h.state().world.targets[1];
+    assert_eq!(crossing.condition(), Condition::AtAnchor);
+    assert_eq!(crossing.speed(), 0.0);
     h.get_by_label("Recommencer").click();
     h.run();
     assert_eq!(h.state().world.environment.visibility, 2.0 * NM);

@@ -27,8 +27,11 @@ cargo run --release
 
 Dans la vue extérieure, faire glisser l'image pour tourner la tête, ou choisir un
 côté dans la barre du haut. On peut aussi se placer sur un aileron. L'échelle du
-haut donne les relèvements vrais, et **Conditions** règle l'heure, la visibilité
-et le vent.
+haut donne les relèvements vrais.
+
+**Conditions** règle l'heure, la visibilité et le vent, et donne un statut à chaque
+navire : au mouillage, en pêche, non maître de sa manœuvre... Ses feux la nuit et
+ses marques le jour changent alors selon le RIPAM.
 
 Le radar se règle à la souris et démarre en veille : cliquer sur **TRANSMIT**.
 Un champ devient blanc au passage du curseur, et deux petites cases indiquent

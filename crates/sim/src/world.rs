@@ -4,6 +4,7 @@ use crate::cpa::Approach;
 use crate::environment::{Environment, Shower};
 use crate::geo::LocalFrame;
 use crate::ship::OwnShip;
+use crate::signals;
 use crate::sun::{DAY, Sun};
 use crate::target::Target;
 
@@ -59,6 +60,11 @@ impl World {
     pub fn sun(&self) -> Sun {
         let place = self.frame.to_geo(self.own.position());
         Sun::new(place, self.day, self.time_of_day())
+    }
+
+    /// Whether vessels show their navigation lights.
+    pub fn lights_are_on(&self) -> bool {
+        signals::lights_are_on(self.sun().altitude, self.environment.visibility)
     }
 
     /// Advances by `seconds` of exercise time.
