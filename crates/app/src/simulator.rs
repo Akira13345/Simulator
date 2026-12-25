@@ -25,7 +25,7 @@ pub enum Screen {
 pub struct Simulator {
     pub screen: Screen,
     pub radar: Scanner,
-    radar_screen: RadarScreen,
+    pub radar_screen: RadarScreen,
     pub world: World,
     pub paused: bool,
     pub rate: u32,
@@ -67,7 +67,11 @@ impl Simulator {
         session_bar::show(self, ui);
         match self.screen {
             Screen::Conning => conning::show(self, ui),
-            Screen::Radar => self.radar_screen.show(&self.world, &mut self.radar, ui),
+            Screen::Radar => {
+                if self.radar_screen.show(&self.world, &mut self.radar, ui) {
+                    self.screen = Screen::Conning;
+                }
+            }
         }
     }
 
@@ -134,29 +138,9 @@ impl Simulator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
-    use egui_kittest::{Harness, kittest::Queryable};
+    use crate::testing::{harness, screenshot};
+    use egui_kittest::kittest::Queryable;
     use sim::EngineOrder;
-
-    fn harness(simulator: Simulator) -> Harness<'static, Simulator> {
-        let options = eframe::egui_wgpu::RendererOptions::PREDICTABLE;
-        let state = create_render_state(default_wgpu_setup(), options);
-        crate::radar_screen::install(&state);
-        Harness::builder()
-            .with_size([1280.0, 800.0])
-            .with_pixels_per_point(2.0)
-            .renderer(WgpuTestRenderer::from_render_state(state))
-            .build_ui_state(|ui, sim: &mut Simulator| sim.ui(ui), simulator)
-    }
-
-    /// Saves the screen when `SCREENSHOT_DIR` is set, to look at it by eye.
-    fn screenshot(harness: &mut Harness<'_, Simulator>, name: &str) {
-        let image = harness.render().expect("the screen can be drawn");
-        if let Ok(dir) = std::env::var("SCREENSHOT_DIR") {
-            let path = std::path::Path::new(&dir).join(format!("{name}.png"));
-            image.save(path).expect("the screenshot can be saved");
-        }
-    }
 
     #[test]
     fn telegraph_buttons_and_keys_give_engine_orders() {
@@ -238,22 +222,5 @@ mod tests {
         h.run();
         assert!(h.state().world.own.heading() > 0.5);
         screenshot(&mut h, "turn");
-    }
-    #[test]
-    fn radar_screen_shows_echoes_over_a_blue_sea() {
-        let mut h = harness(Simulator::default());
-        h.get_by_label("Radar").click();
-        h.run();
-        assert_eq!(h.state().screen, Screen::Radar);
-        h.state_mut().advance(0.0);
-        h.run();
-        screenshot(&mut h, "radar");
-
-        let image = h.render().expect("the screen can be drawn");
-        let count = |wanted: fn(&[u8; 4]) -> bool| image.pixels().filter(|p| wanted(&p.0)).count();
-        let sea = count(|p| p[2] > 80 && p[0] < 40);
-        let echoes = count(|p| p[0] > 200 && p[1] > 200 && p[2] < 130);
-        assert!(sea > 500_000, "{sea} blue pixels");
-        assert!(echoes > 100, "{echoes} bright pixels");
     }
 }

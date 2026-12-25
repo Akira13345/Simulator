@@ -7,6 +7,8 @@ mod plan_view;
 mod radar_screen;
 mod session_bar;
 mod simulator;
+#[cfg(test)]
+mod testing;
 
 use eframe::egui;
 use simulator::Simulator;
@@ -39,6 +41,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             cc.egui_ctx.set_theme(egui::Theme::Dark);
+            radar_screen::install_font(&cc.egui_ctx);
             if let Some(state) = &cc.wgpu_render_state {
                 radar_screen::install(state);
             }
