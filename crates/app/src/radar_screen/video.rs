@@ -132,6 +132,17 @@ pub fn heading_line(c: &Canvas, chart: &Chart, heading: f64) {
         .circle_filled(own, 3.0 * c.scale(), c.palette.heading_line);
 }
 
+/// Reminder of the heading at the edge, for when own ship is off-centre.
+pub fn heading_mark(c: &Canvas, chart: &Chart, heading: f64) {
+    let colour = c.palette.heading_line;
+    let out = Vec2::from_bearing(heading - chart.top, 1.0);
+    let out = vec2(out.x as f32, -out.y as f32);
+    let at = |radius: f32| CENTRE + out * radius;
+    let ends = [c.to_screen(at(RADIUS)), c.to_screen(at(RADIUS - 22.0))];
+    c.painter().line_segment(ends, Stroke::new(1.5, colour));
+    c.text(at(RADIUS - 34.0), Align2::CENTER_CENTER, "*", 30.0, colour);
+}
+
 /// Small cross that replaces the mouse arrow inside the circle.
 pub fn cursor(c: &Canvas, at: Pos2) {
     let stroke = Stroke::new(1.0, c.palette.cursor);

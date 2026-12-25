@@ -1,6 +1,8 @@
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use radar::{Band, Pulse};
+use radar::{Band, Presentation, Pulse};
+use sim::Vec2;
+use sim::geo::KNOT;
 
 use super::theme::{Level, Part};
 use super::{Page, RadarScreen};
@@ -161,4 +163,113 @@ fn cursor_box_replaces_the_soft_keys_inside_the_circle() {
     h.run();
     assert!(h.query_by_label("BRILL").is_none());
     screenshot(&mut h, "cursor");
+}
+
+/// Lets the exercise run for some seconds.
+fn sail(h: &mut Test, seconds: f64) {
+    let steps = (seconds / 0.25).ceil() as usize;
+    for _ in 0..steps {
+        h.state_mut().advance(0.25);
+    }
+    h.run();
+}
+
+fn choose(h: &mut Test, field: &str, item: &str) {
+    right_click(h, field);
+    click(h, &format!("menu {item}"));
+}
+
+#[test]
+fn presentation_goes_through_the_stabilised_modes() {
+    let mut h = transmitting();
+    let mode = |h: &Test| h.state().radar.view.presentation();
+    assert!(h.query_by_label("MOTION").is_none(), "head-up is relative");
+    click(&mut h, "PRESENTATION");
+    assert_eq!(mode(&h), Presentation::NorthUp);
+    click(&mut h, "PRESENTATION");
+    assert_eq!(mode(&h), Presentation::CourseUp);
+    click(&mut h, "PRESENTATION");
+    assert_eq!(mode(&h), Presentation::NorthUp);
+    choose(&mut h, "PRESENTATION", "H UP");
+    assert_eq!(mode(&h), Presentation::HeadUp);
+}
+
+#[test]
+fn own_ship_moves_in_true_motion_and_leaves_trails() {
+    let mut h = transmitting();
+    click(&mut h, "PRESENTATION");
+    choose(&mut h, "MOTION", "TM");
+    click(&mut h, "TRAILS");
+    click(&mut h, "menu LONG");
+    sail(&mut h, 170.0);
+    let own = h.state().radar.view.own();
+    // 14 knots for 170 s is 0.67 mile, on a scale of 6 miles.
+    assert!((own.y - 0.112).abs() < 0.01, "{own:?}");
+    screenshot(&mut h, "true_motion");
+
+    let is_trail = |p: [u8; 4]| p[2] > 130 && p[2] < 235 && p[0] < 130 && p[1] > p[0] + 15;
+    let trails = count(&mut h, is_trail);
+    assert!(trails > 500, "{trails}");
+    right_click(&mut h, "TRAILS");
+    let hidden = count(&mut h, is_trail);
+    assert!(hidden < trails / 4, "{hidden} left of {trails}");
+}
+
+#[test]
+fn own_ship_is_dragged_then_centred() {
+    let mut h = transmitting();
+    let start = h.get_by_label("OWN SHIP").rect().center();
+    h.drag_at(start);
+    h.run();
+    for step in 1..=5 {
+        h.hover_at(start + eframe::egui::vec2(0.0, 20.0 * step as f32));
+        h.run();
+    }
+    h.drop_at(start + eframe::egui::vec2(0.0, 100.0));
+    h.run();
+    screenshot(&mut h, "off_centre");
+    let own = h.state().radar.view.own();
+    assert!(own.y < -0.2, "{own:?}");
+    click(&mut h, "CENTRE");
+    assert_eq!(h.state().radar.view.own(), Vec2::ZERO);
+    choose(&mut h, "CENTRE", "MAX VIEW");
+    assert!((h.state().radar.view.own().y + 2.0 / 3.0).abs() < 1e-6);
+}
+
+#[test]
+fn set_and_drift_are_typed_on_the_keypad() {
+    let mut h = transmitting();
+    click(&mut h, "SPEED MODE");
+    click(&mut h, "menu SET ---");
+    for key in ["9", "1", "<", "0"] {
+        click(&mut h, &format!("keypad {key}"));
+    }
+    screenshot(&mut h, "keypad");
+    click(&mut h, "keypad ENTER");
+    assert!(!h.state().radar.speed.is_ground(), "no drift yet");
+    click(&mut h, "SPEED MODE");
+    click(&mut h, "menu DRIFT ---");
+    h.event(eframe::egui::Event::Text("2,5".to_owned()));
+    h.key_press(eframe::egui::Key::Enter);
+    h.run();
+    let drift = h.state().radar.speed.applied_drift().expect("both are set");
+    assert!((drift - Vec2::new(2.5 * KNOT, 0.0)).length() < 1e-9);
+    screenshot(&mut h, "drift");
+
+    click(&mut h, "SPEED MODE");
+    click(&mut h, "menu LOG G");
+    assert!(h.state().radar.speed.set.is_none(), "already in the speed");
+}
+
+#[test]
+fn manual_speed_follows_the_mouse() {
+    let mut h = transmitting();
+    click(&mut h, "SPEED MODE");
+    click(&mut h, "menu MANUAL");
+    let at = h.get_by_label("SPEED").rect().center();
+    click(&mut h, "SPEED");
+    h.hover_at(at + eframe::egui::vec2(60.0, 0.0));
+    h.run();
+    let speed = h.state().radar.speed.manual / KNOT;
+    assert!((5.0..12.0).contains(&speed), "{speed}");
 }

@@ -3,12 +3,15 @@
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use sim::World;
 use sim::geo::wrap_pi;
+use sim::{Vec2, World};
 
 use crate::echo::{self, Antenna, EchoPoint};
 use crate::receiver::{Detector, Fluctuation, Random};
 use crate::settings::Settings;
+use crate::speed::SpeedInput;
+use crate::trails::Trails;
+use crate::view::{Motion, View};
 
 /// Directions stored in the picture, over the whole horizon.
 pub const SPOKES: usize = 2048;
@@ -34,6 +37,9 @@ const NEGLIGIBLE: f32 = 0.02;
 #[derive(Debug, Clone)]
 pub struct Scanner {
     pub settings: Settings,
+    pub speed: SpeedInput,
+    pub view: View,
+    pub trails: Trails,
     /// Settings used for the picture in memory.
     applied: Settings,
     /// Brightness by spoke then range; spoke zero looks north.
@@ -53,6 +59,9 @@ impl Default for Scanner {
         let fluctuation = Fluctuation::new(&mut random);
         Self {
             settings: Settings::default(),
+            speed: SpeedInput::default(),
+            view: View::default(),
+            trails: Trails::default(),
             applied: Settings::default(),
             video: vec![0; SPOKES * RANGE_BINS],
             dirty: vec![true; SPOKES],
@@ -74,6 +83,7 @@ impl Scanner {
     pub fn update(&mut self, world: &World) {
         let elapsed = world.time() - self.time;
         self.time = world.time();
+        self.follow_own_ship(world, elapsed);
         let previous = std::mem::replace(&mut self.applied, self.settings.clone());
         let retuned = previous.transmitting != self.settings.transmitting
             || previous.band != self.settings.band
@@ -96,6 +106,19 @@ impl Scanner {
         }
     }
 
+    /// Moves the view and the trails with own ship.
+    fn follow_own_ship(&mut self, world: &World, elapsed: f64) {
+        let moved = if elapsed.is_finite() && elapsed > 0.0 {
+            self.speed.velocity(world) * elapsed
+        } else {
+            Vec2::ZERO
+        };
+        let range = self.settings.range_metres();
+        self.view.advance(moved, range, world.own.heading());
+        let fixed = self.view.motion() != Motion::RelativeTrails;
+        self.trails.advance(self.time, moved, range, fixed);
+    }
+
     fn repaint(&mut self, world: &World) {
         if self.settings.transmitting {
             let last = self.angle as u64;
@@ -103,6 +126,7 @@ impl Scanner {
         } else {
             self.video.fill(0);
             self.dirty.fill(true);
+            self.trails.reset();
         }
     }
 
@@ -173,6 +197,7 @@ impl Scanner {
             for (pixel, &p) in row.iter_mut().zip(&power) {
                 *pixel = detector.brightness(p);
             }
+            self.trails.record(bearing, row);
             self.dirty[spoke] = true;
         }
     }
@@ -229,7 +254,7 @@ mod tests {
     use super::*;
     use crate::settings::{Band, Pulse};
     use sim::geo::{LatLon, LocalFrame, NM};
-    use sim::{EngineOrder, OwnShip, Plan, ShipModel, Target, Vec2, VesselKind};
+    use sim::{EngineOrder, OwnShip, Plan, ShipModel, Target, VesselKind};
 
     fn world(targets: Vec<Target>) -> World {
         let frame = LocalFrame::new(LatLon { lat: 0.0, lon: 0.0 });

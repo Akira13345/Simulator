@@ -157,6 +157,22 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Something round that can be dragged. Returns where the mouse takes it.
+    pub fn drag(&mut self, name: &str, centre: Pos2, radius: f32) -> Option<Pos2> {
+        if self.modal {
+            return None;
+        }
+        let id = self.ui.scope_id().with(name);
+        let r = Rect::from_center_size(centre, Vec2::splat(2.0 * radius));
+        let response = self.ui.interact(self.rect(r), id, Sense::drag());
+        response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, name));
+        if response.dragged() {
+            self.pointer()
+        } else {
+            None
+        }
+    }
+
     /// Framed text that reacts to the mouse.
     pub fn key(&mut self, name: &str, r: Rect, text: &str, size: f32, keys: Keys) -> Clicks {
         let clicks = self.react(name, r, keys);

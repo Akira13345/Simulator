@@ -8,16 +8,16 @@ mod tests;
 mod theme;
 mod video;
 
-use eframe::egui::{Align2, CentralPanel, Color32, Frame, Rect, Ui, pos2};
+use eframe::egui::{Align2, CentralPanel, Color32, Frame, Rect, Ui, pos2, vec2};
 use radar::settings::RANGE_SCALES;
-use radar::{Band, Pulse, Scanner};
+use radar::{Band, Motion, Presentation, Pulse, Scanner, SpeedSource, TrailLength, Trails};
 use sim::geo::{KNOT, NM, wrap_tau};
 use sim::{Vec2, World};
 
 use crate::format;
 use canvas::{Canvas, Keys, area};
 use gpu::{Colours, Placement, Uploads};
-use menu::{Hold, Item, Menu, Value};
+use menu::{Change, Entry, Hold, Item, Menu, Value};
 use theme::{Brilliance, Level, Part};
 use video::Chart;
 
@@ -116,21 +116,29 @@ impl RadarScreen {
     }
 
     fn contents(&mut self, c: &mut Canvas, world: &World, radar: &mut Scanner) -> bool {
-        let held = self.hold;
-        if let Some((value, level)) = self.hold.follow(c) {
-            self.adjust(value, level, radar);
+        let held = self.hold.clone();
+        if let Some((value, change)) = self.hold.follow(c) {
+            self.adjust(value, change, radar);
         }
 
+        let transmitting = radar.settings.transmitting;
         let chart = Chart {
-            // Head-up: the ship's heading is at the top.
-            top: world.own.heading(),
+            top: radar.view.top(world.own.heading()),
             range: radar.settings.range_metres(),
-            own: Vec2::ZERO,
+            // In standby everything is measured from the centre.
+            own: if transmitting {
+                radar.view.own()
+            } else {
+                Vec2::ZERO
+            },
         };
         self.picture(c, &chart, world, radar);
         self.transceiver_fields(c, radar);
         self.receiver_fields(c, radar);
-        self.navigation_fields(c, world);
+        self.navigation_fields(c, world, radar);
+        if transmitting {
+            self.off_centre(c, &chart, world, radar);
+        }
         let exit = self.menu_page(c);
 
         let cursor = c
@@ -145,25 +153,80 @@ impl RadarScreen {
             None => self.soft_keys(c),
         }
 
-        if let Hold::Menu { menu, at } = held {
-            let items = self.items(menu, radar);
-            let (chosen, close) = menu::drop_down(c, at, &items);
-            if let Some(index) = chosen {
-                self.choose(menu, index, radar);
+        match held {
+            Hold::Menu { menu, at } => {
+                let items = self.items(menu, radar);
+                let (chosen, close) = menu::drop_down(c, at, &items);
+                if close {
+                    self.hold = Hold::None;
+                }
+                if let Some(index) = chosen {
+                    self.choose(menu, index, c, world, radar);
+                }
             }
-            if close {
-                self.hold = Hold::None;
-            }
+            Hold::Keypad {
+                value,
+                at,
+                mut text,
+            } => match menu::keypad(c, at, value_title(value), &mut text) {
+                Entry::Pending => self.hold = Hold::Keypad { value, at, text },
+                Entry::Cancelled => {
+                    // Cancelling is also how set and drift are removed.
+                    match value {
+                        Value::Set => radar.speed.set = None,
+                        Value::Drift => radar.speed.drift = None,
+                        _ => {}
+                    }
+                    self.hold = Hold::None;
+                }
+                Entry::Entered(number) => {
+                    if let Some(number) = number {
+                        self.set_number(value, number, radar);
+                    }
+                    self.hold = Hold::None;
+                }
+            },
+            Hold::None | Hold::Adjust { .. } => {}
         }
         c.draw_offered_keys();
         exit
     }
 
-    /// Applies a level from 0 to 1 to the value being adjusted.
-    fn adjust(&mut self, value: Value, level: f32, radar: &mut Scanner) {
+    /// Applies a movement of the mouse to the value being adjusted.
+    fn adjust(&mut self, value: Value, change: Change, radar: &mut Scanner) {
+        match change {
+            Change::Level(level) => match value {
+                Value::Gain => radar.settings.gain = f64::from(level),
+                Value::Brilliance(part) => *self.brilliance.part(part) = level,
+                _ => {}
+            },
+            Change::Shift(shift) => {
+                let step = match value {
+                    Value::ManualSpeed => 0.1,
+                    _ => return,
+                };
+                let number = self.number(value, radar) + f64::from(shift) * step;
+                self.set_number(value, number, radar);
+            }
+        }
+    }
+
+    /// Value of a numeric field, in the unit shown on the screen.
+    fn number(&self, value: Value, radar: &Scanner) -> f64 {
         match value {
-            Value::Gain => radar.settings.gain = f64::from(level),
-            Value::Brilliance(part) => *self.brilliance.part(part) = level,
+            Value::ManualSpeed => radar.speed.manual / KNOT,
+            Value::Set => radar.speed.set.unwrap_or(0.0).to_degrees(),
+            Value::Drift => radar.speed.drift.unwrap_or(0.0) / KNOT,
+            Value::Gain | Value::Brilliance(_) => 0.0,
+        }
+    }
+
+    fn set_number(&mut self, value: Value, number: f64, radar: &mut Scanner) {
+        match value {
+            Value::ManualSpeed => radar.speed.manual = number.clamp(0.0, 75.0) * KNOT,
+            Value::Set => radar.speed.set = Some(wrap_tau(number.to_radians())),
+            Value::Drift => radar.speed.drift = Some(number.clamp(0.0, 20.0) * KNOT),
+            Value::Gain | Value::Brilliance(_) => {}
         }
     }
 
@@ -191,10 +254,37 @@ impl RadarScreen {
             Menu::CursorData => CursorData::ALL
                 .map(|d| Item::new(d.name(), d == self.cursor_data))
                 .into(),
+            Menu::Presentation => PRESENTATIONS
+                .map(|p| Item::new(presentation_name(p), p == radar.view.presentation()))
+                .into(),
+            Menu::Motion => MOTIONS
+                .map(|m| Item::new(motion_name(m), m == radar.view.motion()))
+                .into(),
+            Menu::Speed => {
+                let speed = &radar.speed;
+                let sources = SPEED_SOURCES.map(|s| Item::new(source_name(s), s == speed.source));
+                let mut items = Vec::from(sources);
+                // Ground speeds already include the movement of the water.
+                if matches!(speed.source, SpeedSource::Manual | SpeedSource::LogWater) {
+                    let set = speed.set.map_or("---".to_owned(), format::bearing);
+                    let drift = speed
+                        .drift
+                        .map_or("---".to_owned(), |d| one_decimal(d / KNOT));
+                    items.push(Item::new(format!("SET {set}"), false));
+                    items.push(Item::new(format!("DRIFT {drift}"), false));
+                }
+                items
+            }
+            Menu::Trails => {
+                let length = |(name, length)| Item::new(name, length == Some(radar.trails.length));
+                TRAIL_MENU.map(length).into()
+            }
+            Menu::Centre => vec![Item::new("MAX VIEW", false)],
         }
     }
 
-    fn choose(&mut self, menu: Menu, index: usize, radar: &mut Scanner) {
+    fn choose(&mut self, menu: Menu, index: usize, c: &Canvas, world: &World, radar: &mut Scanner) {
+        let heading = world.own.heading();
         let settings = &mut radar.settings;
         match menu {
             Menu::Range => settings.set_range_index(index),
@@ -203,6 +293,44 @@ impl RadarScreen {
             Menu::UserData => self.user_data = UserData::ALL[index],
             Menu::Level => self.brilliance.level = Level::ALL[index],
             Menu::CursorData => self.cursor_data = CursorData::ALL[index],
+            Menu::Presentation => {
+                radar
+                    .view
+                    .select_presentation(PRESENTATIONS[index], heading);
+            }
+            Menu::Motion => radar.view.select_motion(MOTIONS[index]),
+            Menu::Speed => match SPEED_SOURCES.get(index) {
+                Some(&source) => radar.speed.select(source),
+                None if index == SPEED_SOURCES.len() => self.hold.keypad(Value::Set, c),
+                None => self.hold.keypad(Value::Drift, c),
+            },
+            Menu::Trails => match TRAIL_MENU[index].1 {
+                Some(length) => radar.trails.length = length,
+                None => radar.trails.reset(),
+            },
+            Menu::Centre => radar.view.look_ahead(heading, heading),
+        }
+    }
+
+    /// Own ship dragged across the circle, and the key that brings it back.
+    fn off_centre(&mut self, c: &mut Canvas, chart: &Chart, world: &World, radar: &mut Scanner) {
+        let own = chart.place(Vec2::ZERO);
+        if let Some(at) = c.drag("OWN SHIP", own, 14.0) {
+            let place = (at - video::CENTRE) / video::RADIUS;
+            radar
+                .view
+                .place_own(Vec2::new(f64::from(place.x), f64::from(-place.y)));
+        }
+        let r = area(964.0, 993.0, 1094.0, 1028.0);
+        let clicks = c.key("CENTRE", r, "CENTRE", 25.0, Keys::Both);
+        if clicks.left {
+            radar.view.place_own(Vec2::ZERO);
+        }
+        if clicks.right {
+            self.hold.open(Menu::Centre, c);
+        }
+        if chart.own != Vec2::ZERO && !self.synthetics_hidden {
+            video::heading_mark(c, chart, world.own.heading());
         }
     }
 
@@ -212,15 +340,25 @@ impl RadarScreen {
             radius: video::RADIUS * c.scale(),
             top: chart.top as f32,
             own: [chart.own.x as f32, chart.own.y as f32],
+            trail_own: radar.trails.own_cell().map(|v| v as f32),
+            trail_now: f32::from(radar.trails.now()),
+            trail_age: trail_age(&radar.trails, radar.settings.range_scale()),
         };
         let colours = Colours {
             sea: c.palette.sea,
             faint: c.palette.faint,
             bright: c.palette.bright,
+            trail: c.palette.trail,
         };
         c.add(gpu::picture(placement, colours, &self.uploads));
         video::rim(c);
-        video::bearing_scale(c, 0.0);
+        // Without a compass the scale shows bearings from the bow.
+        let scale_top = if radar.view.is_stabilised() {
+            chart.top
+        } else {
+            0.0
+        };
+        video::bearing_scale(c, scale_top);
         if radar.settings.transmitting && !self.synthetics_hidden {
             if self.rings {
                 let count = video::ring_count(radar.settings.range_scale());
@@ -347,34 +485,23 @@ impl RadarScreen {
             c.frame(r, c.palette.highlight);
         }
         if clicks.left {
-            self.hold.adjust_bar(value, r, c);
+            self.hold.adjust(value, Some(r), c);
         }
     }
 
     /// Right side: heading, speed, alarms and own ship data.
-    fn navigation_fields(&mut self, c: &mut Canvas, world: &World) {
+    fn navigation_fields(&mut self, c: &mut Canvas, world: &World, radar: &mut Scanner) {
         let own = &world.own;
-        c.label(area(1007.0, 0.0, 1108.0, 56.0), "RM(R)", 32.0);
-        c.label(area(1022.0, 66.0, 1108.0, 101.0), "H UP", 25.0);
+        self.mode_fields(c, world, radar);
+        self.speed_fields(c, world, radar);
+        if radar.settings.transmitting {
+            self.trail_field(c, radar);
+        }
 
         c.label(area(1124.0, 0.0, 1240.0, 56.0), "HDG", 32.0);
         let heading = format::bearing(own.heading());
         c.label(area(1240.0, 0.0, 1385.0, 56.0), &heading, 32.0);
-        c.label(area(1385.0, 0.0, 1487.0, 56.0), "", 25.0);
-        c.label(area(1124.0, 64.0, 1240.0, 121.0), "STW", 32.0);
-        c.label(area(1240.0, 64.0, 1385.0, 121.0), "", 32.0);
-        let speed = one_decimal(own.speed_through_water() / KNOT);
         let green = c.palette.text;
-        c.text(
-            pos2(1284.0, 92.5),
-            Align2::CENTER_CENTER,
-            &speed,
-            32.0,
-            green,
-        );
-        c.text(pos2(1355.0, 95.0), Align2::CENTER_CENTER, "KT", 22.0, green);
-        c.label(area(1385.0, 64.0, 1487.0, 121.0), "LOG W", 22.0);
-
         c.label(area(1196.0, 343.0, 1487.0, 384.0), "NO ALARMS", 31.0);
         self.user_data_box(c, world);
         c.text(
@@ -384,6 +511,166 @@ impl RadarScreen {
             25.0,
             green,
         );
+    }
+
+    /// Motion and presentation modes.
+    fn mode_fields(&mut self, c: &mut Canvas, world: &World, radar: &mut Scanner) {
+        let heading = world.own.heading();
+        let motion = radar.view.motion();
+        let r = area(1007.0, 0.0, 1108.0, 56.0);
+        if radar.view.is_stabilised() {
+            let clicks = c.key("MOTION", r, motion_name(motion), 32.0, Keys::Both);
+            if clicks.left {
+                let present = MOTIONS.iter().position(|&m| m == motion).unwrap_or(0);
+                radar
+                    .view
+                    .select_motion(MOTIONS[(present + 1) % MOTIONS.len()]);
+            }
+            if clicks.right {
+                self.hold.open(Menu::Motion, c);
+            }
+        } else {
+            c.label(r, motion_name(motion), 32.0);
+        }
+
+        let presentation = radar.view.presentation();
+        let r = area(1022.0, 66.0, 1108.0, 101.0);
+        let name = presentation_name(presentation);
+        let clicks = c.key("PRESENTATION", r, name, 25.0, Keys::Both);
+        if clicks.left {
+            // Head-up is only reached through the menu, so that a
+            // stabilised picture is not lost by accident.
+            let next = match presentation {
+                Presentation::HeadUp | Presentation::CourseUp => Presentation::NorthUp,
+                Presentation::NorthUp => Presentation::CourseUp,
+            };
+            radar.view.select_presentation(next, heading);
+        }
+        if clicks.right {
+            self.hold.open(Menu::Presentation, c);
+        }
+    }
+
+    /// Speed through the water or over the ground, and where it comes from.
+    fn speed_fields(&mut self, c: &mut Canvas, world: &World, radar: &mut Scanner) {
+        let green = c.palette.text;
+        let velocity = radar.speed.velocity(world);
+        let knots = velocity.length() / KNOT;
+        let ground = radar.speed.is_ground();
+
+        let course = match ground {
+            true if knots < 1.0 => "---.-°".to_owned(),
+            true => format::bearing(velocity.bearing()),
+            false => String::new(),
+        };
+        c.label(area(1385.0, 0.0, 1487.0, 56.0), &course, 27.0);
+        let caption = if ground { "SOG" } else { "STW" };
+        c.label(area(1124.0, 64.0, 1240.0, 121.0), caption, 32.0);
+
+        let r = area(1240.0, 64.0, 1385.0, 121.0);
+        let along = if ground {
+            knots
+        } else {
+            // The log also shows sternway.
+            velocity.dot(Vec2::from_bearing(world.own.heading(), 1.0)) / KNOT
+        };
+        let mut colour = green;
+        if radar.speed.source == SpeedSource::Manual {
+            colour = self.number_field(c, "SPEED", r, "", 32.0, Value::ManualSpeed);
+        } else {
+            c.frame(r, green);
+        }
+        let text = one_decimal(along);
+        c.text(
+            pos2(1284.0, 92.5),
+            Align2::CENTER_CENTER,
+            &text,
+            32.0,
+            colour,
+        );
+        c.text(
+            pos2(1355.0, 95.0),
+            Align2::CENTER_CENTER,
+            "KT",
+            22.0,
+            colour,
+        );
+
+        let r = area(1385.0, 64.0, 1487.0, 121.0);
+        let drifting = radar.speed.applied_drift().is_some();
+        let clicks = c.key("SPEED MODE", r, "", 22.0, Keys::Left);
+        let name = source_name(radar.speed.source);
+        let middle = if drifting { 80.0 } else { 93.0 };
+        let colour = c.text_colour(clicks.hovered);
+        c.text(
+            pos2(1436.0, middle),
+            Align2::CENTER_CENTER,
+            name,
+            22.0,
+            colour,
+        );
+        if drifting {
+            let orange = c.palette.warning;
+            c.text(
+                pos2(1436.0, 106.0),
+                Align2::CENTER_CENTER,
+                "DRIFT",
+                20.0,
+                orange,
+            );
+        }
+        if clicks.left {
+            self.hold.open(Menu::Speed, c);
+        }
+    }
+
+    /// Number changed by moving the mouse, or typed on a keypad. Returns the
+    /// colour of its text.
+    fn number_field(
+        &mut self,
+        c: &mut Canvas,
+        name: &str,
+        r: Rect,
+        text: &str,
+        size: f32,
+        value: Value,
+    ) -> Color32 {
+        let clicks = c.react(name, r, Keys::Both);
+        let colour = if self.hold.adjusts(value) {
+            c.palette.active
+        } else {
+            c.text_colour(clicks.hovered)
+        };
+        c.frame(r, colour);
+        c.centred(r, text, size, colour);
+        if clicks.left {
+            self.hold.adjust(value, None, c);
+        }
+        if clicks.right {
+            self.hold.keypad(value, c);
+        }
+        colour
+    }
+
+    fn trail_field(&mut self, c: &mut Canvas, radar: &mut Scanner) {
+        let trails = &mut radar.trails;
+        let r = area(1160.0, 169.0, 1487.0, 197.0);
+        let clicks = c.react("TRAILS", r, Keys::Both);
+        let colour = c.text_colour(clicks.hovered);
+        c.frame(r, colour);
+        let caption = match (trails.length, trails.are_true()) {
+            (TrailLength::Off, _) => "TRAILS",
+            (_, true) => "T TRAILS",
+            (_, false) => "R TRAILS",
+        };
+        let value = trail_time(trails, radar.settings.range_scale());
+        c.pair(r.shrink2(vec2(15.0, 0.0)), caption, &value, colour);
+        if clicks.left {
+            self.hold.open(Menu::Trails, c);
+        }
+        if clicks.right {
+            trails.hidden = !trails.hidden;
+        }
     }
 
     fn user_data_box(&mut self, c: &mut Canvas, world: &World) {
@@ -526,7 +813,7 @@ impl RadarScreen {
                     let value = Value::Brilliance(part);
                     c.bar(r, *self.brilliance.part(part), self.hold.adjusts(value));
                     if c.line(part.name(), r, "", Keys::Left).left {
-                        self.hold.adjust_bar(value, r, c);
+                        self.hold.adjust(value, Some(r), c);
                     }
                 }
             }
@@ -594,6 +881,92 @@ impl RadarScreen {
 fn one_decimal(value: f64) -> String {
     // Adding zero turns "-0.0" into "0.0".
     format!("{:.1}", (value * 10.0).round() / 10.0 + 0.0)
+}
+
+const PRESENTATIONS: [Presentation; 3] = [
+    Presentation::HeadUp,
+    Presentation::NorthUp,
+    Presentation::CourseUp,
+];
+const MOTIONS: [Motion; 3] = [Motion::RelativeTrails, Motion::TrueTrails, Motion::True];
+const SPEED_SOURCES: [SpeedSource; 4] = [
+    SpeedSource::Manual,
+    SpeedSource::Navigation,
+    SpeedSource::LogWater,
+    SpeedSource::LogGround,
+];
+/// Lines of the trails menu; the first one clears the trails.
+const TRAIL_MENU: [(&str, Option<TrailLength>); 5] = [
+    ("RESET", None),
+    ("SHORT", Some(TrailLength::Short)),
+    ("LONG", Some(TrailLength::Long)),
+    ("PERM", Some(TrailLength::Permanent)),
+    ("OFF", Some(TrailLength::Off)),
+];
+
+fn presentation_name(presentation: Presentation) -> &'static str {
+    match presentation {
+        Presentation::HeadUp => "H UP",
+        Presentation::NorthUp => "N UP",
+        Presentation::CourseUp => "C UP",
+    }
+}
+
+fn motion_name(motion: Motion) -> &'static str {
+    match motion {
+        Motion::RelativeTrails => "RM(R)",
+        Motion::TrueTrails => "RM(T)",
+        Motion::True => "TM",
+    }
+}
+
+fn source_name(source: SpeedSource) -> &'static str {
+    match source {
+        SpeedSource::Manual => "MANUAL",
+        SpeedSource::LogWater => "LOG W",
+        SpeedSource::LogGround => "LOG G",
+        SpeedSource::Navigation => "NAV",
+    }
+}
+
+/// Title under the numeric keypad.
+fn value_title(value: Value) -> &'static str {
+    match value {
+        Value::ManualSpeed => "SPEED",
+        Value::Set => "SET",
+        Value::Drift => "DRIFT",
+        Value::Gain | Value::Brilliance(_) => "",
+    }
+}
+
+/// Longest trail age to draw, in time stamps.
+fn trail_age(trails: &Trails, range_scale: f64) -> f32 {
+    match trails.duration(range_scale) {
+        _ if trails.hidden => 0.0,
+        Some(seconds) => Trails::stamps_shown(seconds) as f32,
+        None => f32::from(u16::MAX),
+    }
+}
+
+/// Length of the trails as written in their field.
+fn trail_time(trails: &Trails, range_scale: f64) -> String {
+    if trails.hidden {
+        return "HIDDEN".to_owned();
+    }
+    let name = match trails.length {
+        TrailLength::Off => return "OFF".to_owned(),
+        TrailLength::Short => "SHORT",
+        TrailLength::Long => "LONG",
+        TrailLength::Permanent => "PERM",
+    };
+    match (trails.duration(range_scale), trails.age()) {
+        (Some(seconds), _) if seconds < 60.0 || seconds == 90.0 => {
+            format!("{name} {seconds} SEC")
+        }
+        (Some(seconds), _) => format!("{name} {} MIN", seconds / 60.0),
+        (None, Some(minutes)) => format!("{name} {minutes} MIN"),
+        (None, None) => name.to_owned(),
+    }
 }
 
 fn pulse_name(pulse: Pulse) -> &'static str {
