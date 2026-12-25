@@ -5,6 +5,7 @@ mod exercise;
 mod format;
 #[cfg(test)]
 mod monkey;
+mod outside;
 mod plan_view;
 mod radar_screen;
 mod session_bar;
@@ -46,6 +47,7 @@ fn main() -> eframe::Result {
             radar_screen::install_font(&cc.egui_ctx);
             if let Some(state) = &cc.wgpu_render_state {
                 radar_screen::install(state);
+                outside::install(state);
             }
             Ok(Box::new(App {
                 simulator: Simulator::default(),

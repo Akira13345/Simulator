@@ -4,12 +4,13 @@ use eframe::egui_wgpu::RendererOptions;
 use egui_kittest::Harness;
 use egui_kittest::wgpu::{WgpuTestRenderer, create_render_state, default_wgpu_setup};
 
-use crate::radar_screen;
 use crate::simulator::Simulator;
+use crate::{outside, radar_screen};
 
 pub fn harness(simulator: Simulator) -> Harness<'static, Simulator> {
     let state = create_render_state(default_wgpu_setup(), RendererOptions::PREDICTABLE);
     radar_screen::install(&state);
+    outside::install(&state);
     Harness::builder()
         .with_size([1280.0, 800.0])
         .with_pixels_per_point(2.0)

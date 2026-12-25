@@ -114,6 +114,8 @@ ECDIS, réseau, amarrage, remorqueurs, ancres, glace, pêche, SAR et SART, VHF,
 ## 9. Données et licences
 
 - Côtes : OpenStreetMap, licence ODbL, à créditer dans l'application
+- Cartes marines du Shom : si l'utilisateur possède les siennes (dossier `SHOM/`, format MBTiles),
+  elles servent localement à préciser le trait de côte. Ni les cartes ni ce qui en est tiré ne sont publiés
 - Modèles 3D : créés par le code du projet, aucun fichier externe
 - Manuels et ouvrages du Shom : consultés comme références, jamais publiés dans le dépôt,
   ni texte ni images

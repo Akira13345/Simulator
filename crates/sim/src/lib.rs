@@ -11,6 +11,7 @@ pub mod cpa;
 pub mod environment;
 pub mod geo;
 pub mod ship;
+pub mod sun;
 pub mod target;
 pub mod world;
 
@@ -18,5 +19,6 @@ pub use cpa::Approach;
 pub use environment::{Environment, Shower};
 pub use geo::Vec2;
 pub use ship::{EngineOrder, OwnShip, ShipModel, SteeringMode};
+pub use sun::Sun;
 pub use target::{Plan, Target, VesselKind};
 pub use world::World;

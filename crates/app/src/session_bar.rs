@@ -6,7 +6,8 @@ use sim::ShipModel;
 use crate::format;
 use crate::simulator::{RATES, Screen, Simulator};
 
-const SCREENS: [(Screen, &str, &str); 2] = [
+const SCREENS: [(Screen, &str, &str); 3] = [
+    (Screen::Outside, "Vue", "V"),
     (Screen::Conning, "Conduite", "C"),
     (Screen::Radar, "Radar", "R"),
 ];

@@ -7,3 +7,7 @@
 
 # macOS
 .DS_Store
+
+# Shom charts: personal copies, never published.
+/SHOM/
+*.mbtiles

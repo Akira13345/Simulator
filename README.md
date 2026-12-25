@@ -16,13 +16,19 @@ cargo run --release
 
 | Touche | Action |
 |---|---|
-| C, R | Écran de conduite, écran radar |
+| V, C, R | Vue extérieure, écran de conduite, écran radar |
+| J | Jumelles, dans la vue extérieure |
 | ↑ ↓ | Télégraphe machine |
 | ← → | Barre, par pas de 5° |
 | X | Barre à zéro |
 | A | Pilote automatique sur le cap actuel |
 | Espace | Pause |
-| Molette | Échelle de la vue de dessus |
+| Molette | Échelle de la vue de dessus, grossissement des jumelles |
+
+Dans la vue extérieure, faire glisser l'image pour tourner la tête, ou choisir un
+côté dans la barre du haut. On peut aussi se placer sur un aileron. L'échelle du
+haut donne les relèvements vrais, et **Conditions** règle l'heure, la visibilité
+et le vent.
 
 Le radar se règle à la souris et démarre en veille : cliquer sur **TRANSMIT**.
 Un champ devient blanc au passage du curseur, et deux petites cases indiquent
