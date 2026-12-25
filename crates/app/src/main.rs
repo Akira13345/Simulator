@@ -13,8 +13,13 @@ mod simulator;
 #[cfg(test)]
 mod testing;
 
+use std::time::Duration;
+
 use eframe::egui;
 use simulator::Simulator;
+
+/// Time between two pictures when the window is hidden.
+const HIDDEN_PACE: Duration = Duration::from_millis(33);
 
 struct App {
     simulator: Simulator,
@@ -26,7 +31,11 @@ impl eframe::App for App {
         self.simulator.advance(f64::from(elapsed));
         self.simulator.ui(ui);
         if !self.simulator.paused {
-            ui.ctx().request_repaint();
+            // The screen sets the pace, except when the window is hidden: then
+            // nothing waits, and pictures nobody sees would follow in a rush.
+            let hurried = ui.input(|i| i.unstable_dt) < 0.004;
+            let pause = if hurried { HIDDEN_PACE } else { Duration::ZERO };
+            ui.ctx().request_repaint_after(pause);
         }
     }
 }

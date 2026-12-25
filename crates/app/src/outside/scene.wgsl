@@ -9,6 +9,9 @@ const EARTH = 7.4e6;
 /// Thickness of the layer of haze.
 const HAZE_TOP = 700.0;
 const CLOUD_HEIGHT = 1100.0;
+/// Size of a pixel of the sea and the sky, drawn smaller than the ships.
+/// Inverse of `BACKDROP` in `gpu.rs`.
+const COARSE = 1.0 / 0.7;
 /// Same as in `mod.rs`.
 const PATCH = 4096.0;
 
@@ -64,9 +67,15 @@ fn noise(p: vec2f) -> f32 {
     return mix(low, high, s.y);
 }
 
-/// Noise over the water that repeats every `PATCH` metres. `size` is the size
-/// of its grain and must divide `PATCH`.
-fn water_noise(at: vec2f, size: f32) -> f32 {
+fn hash2(p: vec2f) -> vec2f {
+    var q = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.xx + q.yz) * q.zy);
+}
+
+/// Two noises over the water that repeat every `PATCH` metres. `size` is the
+/// size of their grain and must divide `PATCH`.
+fn water_noise(at: vec2f, size: f32) -> vec2f {
     let cells = PATCH / size;
     let p = (at + scene.drift.zw) / size;
     let cell = floor(p);
@@ -74,8 +83,8 @@ fn water_noise(at: vec2f, size: f32) -> f32 {
     let s = f * f * (3.0 - 2.0 * f);
     let a = cell - cells * floor(cell / cells);
     let b = cell + 1.0 - cells * floor((cell + 1.0) / cells);
-    let low = mix(hash(a), hash(vec2f(b.x, a.y)), s.x);
-    let high = mix(hash(vec2f(a.x, b.y)), hash(b), s.x);
+    let low = mix(hash2(a), hash2(vec2f(b.x, a.y)), s.x);
+    let high = mix(hash2(vec2f(a.x, b.y)), hash2(b), s.x);
     return mix(low, high, s.y);
 }
 
@@ -161,26 +170,32 @@ fn sea(direction: vec3f, reach: f32) -> vec3f {
     let at = direction.xy * reach;
     let flat_direction = normalize(direction.xy);
     // Size of a pixel on the water. Waves shorter than that are averaged.
-    let width = reach * scene.haze.y;
+    let width = reach * scene.haze.y * COARSE;
     let depth = width / max(-direction.z, 1e-4);
 
     // Bends the crests and makes groups, or the sum of a few regular waves
     // looks like a cloth.
-    let bend = vec2f(water_noise(at, 64.0), water_noise(at.yx + 777.0, 64.0)) - 0.5;
-    let ruffle = vec2f(water_noise(at, 8.0), water_noise(at.yx + 333.0, 8.0)) - 0.5;
+    let bend = water_noise(at, 64.0) - 0.5;
+    let ruffle = water_noise(at, 8.0) - 0.5;
     let bent = at + bend * 26.0 + ruffle * 3.0;
-    let gust = 0.55 + 0.9 * water_noise(at, 32.0);
+    let gust = 0.55 + 0.9 * water_noise(at, 32.0).x;
 
     var slope = vec2f(0.0);
     var lost = scene.haze.z;
     var crest = 0.0;
     for (var i = 0u; i < WAVES; i++) {
         let wave = scene.waves[i];
+        let size = length(wave.xy);
+        // Waves come from the longest to the shortest, all equally steep:
+        // once one is smaller than a pixel, so are the next.
+        if (size * width > 4.0) {
+            lost += 0.5 * wave.z * wave.z * f32(WAVES - i);
+            break;
+        }
         let along = dot(wave.xy, flat_direction) * depth;
         let across = (wave.x * flat_direction.y - wave.y * flat_direction.x) * width;
         let kept = exp(-0.35 * (along * along + across * across));
         let phase = dot(wave.xy, bent) + wave.w;
-        let size = length(wave.xy);
         slope += wave.xy / size * wave.z * kept * gust * cos(phase);
         crest += kept * sin(phase) * step(f32(i), 9.0);
         lost += 0.5 * wave.z * wave.z * (1.0 - kept * kept);
@@ -210,11 +225,15 @@ fn sea(direction: vec3f, reach: f32) -> vec3f {
     }
 
     // White horses on the highest crests.
-    let patches = water_noise(at, 4.0) * 0.6 + water_noise(at, 1.0) * 0.4;
     let level = 2.236 * sqrt(max(-2.0 * log(4.0 * scene.haze.w + 1e-6), 0.0));
-    let sharp = smoothstep(level, level + 1.2, crest * (0.7 + 0.6 * patches));
     let near = exp(-depth * 0.03);
-    let foam = mix(scene.haze.w, sharp * (0.35 + 0.65 * smoothstep(0.35, 0.6, patches)), near);
+    var sharp = 0.0;
+    if (crest * 1.3 > level && near > 0.01) {
+        let patches = water_noise(at, 4.0).x * 0.6 + water_noise(at, 1.0).x * 0.4;
+        sharp = smoothstep(level, level + 1.2, crest * (0.7 + 0.6 * patches))
+            * (0.35 + 0.65 * smoothstep(0.35, 0.6, patches));
+    }
+    let foam = mix(scene.haze.w, sharp, near);
     let white = 0.55 * scene.horizon.rgb + 0.35 * scene.sun_colour.rgb;
     return mix(colour, white, clamp(foam, 0.0, 0.85));
 }
@@ -256,7 +275,7 @@ fn background_fragment(corner: Corner) -> @location(0) vec4f {
     return encode(colour, corner.position.xy);
 }
 
-// Copy of the finished picture to the window.
+// Copy of a finished picture, enlarged when needed.
 
 @group(0) @binding(1) var picture: texture_2d<f32>;
 @group(0) @binding(2) var smooth_sampler: sampler;
