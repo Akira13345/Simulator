@@ -8,8 +8,10 @@ use std::ops::Range;
 
 use eframe::egui::{self, PaintCallbackInfo, Rect};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, RenderState, wgpu};
+use sim::{Area, AreaKind};
 use wgpu::util::DeviceExt;
 
+use super::coast;
 use super::models::Model;
 use super::waves::WAVES;
 
@@ -78,6 +80,8 @@ pub struct Fleet {
     /// Number of vessels at the start of `solids`: they leave a wake.
     pub vessels: usize,
     pub lamps: Vec<Lamp>,
+    /// The land, and its place from the eyes.
+    pub land: Option<(&'static Area, Ship)>,
 }
 
 /// All the models one after the other in a single buffer.
@@ -127,6 +131,8 @@ struct Renderer {
     wakes: wgpu::RenderPipeline,
     ship_bindings: wgpu::BindGroup,
     models: Models,
+    /// The land last drawn, and its number of corners.
+    land: Option<(AreaKind, wgpu::Buffer, u32)>,
     /// The ships in sight, rewritten for each picture.
     solids: wgpu::Buffer,
     lights: wgpu::RenderPipeline,
@@ -325,6 +331,7 @@ pub fn install(state: &RenderState) {
         wakes,
         ship_bindings,
         models: Models::new(device),
+        land: None,
         solids,
         lights,
         lamps,
@@ -447,7 +454,20 @@ impl CallbackTrait for View {
             renderer.canvas = Some(renderer.canvas(device, size));
         }
         let fleet = &self.fleet;
-        let solids: Vec<Ship> = fleet.solids.iter().map(|(_, ship)| *ship).collect();
+        // The land comes last, after the ships.
+        let ships = fleet.solids.iter().map(|(_, ship)| *ship);
+        let solids: Vec<Ship> = ships.chain(fleet.land.map(|(_, ship)| ship)).collect();
+        if let Some((area, _)) = fleet.land
+            && renderer.land.as_ref().is_none_or(|l| l.0 != area.kind)
+        {
+            let corners = coast::build(area);
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("outside land"),
+                contents: bytemuck::cast_slice(&corners),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            renderer.land = Some((area.kind, buffer, corners.len() as u32));
+        }
         write_list(device, queue, &mut renderer.solids, &solids);
         write_list(device, queue, &mut renderer.lamps, &fleet.lamps);
         let Some(canvas) = &renderer.canvas else {
@@ -505,6 +525,11 @@ impl CallbackTrait for View {
         for (place, (model, _)) in (0..).zip(&fleet.solids) {
             let corners = renderer.models.ranges[model.index()].clone();
             pass.draw(corners, place..place + 1);
+        }
+        if let (Some(_), Some((_, corners, count))) = (fleet.land, &renderer.land) {
+            let place = fleet.solids.len() as u32;
+            pass.set_vertex_buffer(0, corners.slice(..));
+            pass.draw(0..*count, place..place + 1);
         }
         pass.set_pipeline(&renderer.wakes);
         pass.set_vertex_buffer(0, renderer.solids.slice(..));

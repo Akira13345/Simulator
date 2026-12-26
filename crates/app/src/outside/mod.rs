@@ -1,6 +1,7 @@
 //! What is seen from the bridge, without the bridge itself.
 
 mod camera;
+mod coast;
 mod fleet;
 mod gpu;
 mod light;

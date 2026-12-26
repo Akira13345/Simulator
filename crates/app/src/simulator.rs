@@ -71,16 +71,21 @@ impl Default for Simulator {
     }
 }
 
+/// Number of accidents since the start.
+fn accidents(world: &World) -> u8 {
+    u8::from(world.collision().is_some()) + u8::from(world.aground().is_some())
+}
+
 impl Simulator {
     /// Advances the exercise by `elapsed` seconds of real time.
     pub fn advance(&mut self, elapsed: f64) {
         if !self.paused {
             self.remember_start();
-            let was_safe = self.world.collision().is_none();
+            let before = accidents(&self.world);
             self.world
                 .advance(elapsed.min(LONGEST_FRAME) * f64::from(self.rate));
             // Time to understand what happened.
-            self.paused = was_safe && self.world.collision().is_some();
+            self.paused = accidents(&self.world) > before;
         }
         self.radar.update(&self.world);
         self.conning.update(&self.world, self.playing());

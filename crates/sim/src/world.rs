@@ -1,5 +1,6 @@
 //! The exercise being played, advanced with a fixed time step.
 
+use crate::area::Area;
 use crate::collision::{Collision, Hull};
 use crate::conduct::Seen;
 use crate::cpa::Approach;
@@ -23,6 +24,8 @@ const TRACK_EVERY: u64 = 300;
 #[derive(Debug, Clone)]
 pub struct World {
     pub frame: LocalFrame,
+    /// Land around, or nothing in the open sea. It must share the frame.
+    pub area: Option<&'static Area>,
     pub environment: Environment,
     pub own: OwnShip,
     pub targets: Vec<Target>,
@@ -33,6 +36,8 @@ pub struct World {
     pub start_time: f64,
     /// First time own ship touched another one.
     collision: Option<Collision>,
+    /// First time own ship touched the shore.
+    aground: Option<f64>,
     /// Positions passed by own ship.
     own_track: Vec<Vec2>,
     /// Steps already run; counting them keeps the clock free of rounding drift.
@@ -45,6 +50,7 @@ impl World {
     pub fn new(frame: LocalFrame, own: OwnShip) -> Self {
         Self {
             frame,
+            area: None,
             environment: Environment::default(),
             own,
             targets: Vec::new(),
@@ -52,9 +58,18 @@ impl World {
             day: 100.0,
             start_time: 10.0 * 3600.0,
             collision: None,
+            aground: None,
             own_track: Vec::new(),
             steps: 0,
             pending: 0.0,
+        }
+    }
+
+    /// Same, in real waters.
+    pub fn within(area: &'static Area, own: OwnShip) -> Self {
+        Self {
+            area: Some(area),
+            ..Self::new(area.frame, own)
         }
     }
 
@@ -101,6 +116,11 @@ impl World {
     /// First collision of own ship since the start.
     pub fn collision(&self) -> Option<&Collision> {
         self.collision.as_ref()
+    }
+
+    /// First time own ship touched the shore, in seconds since the start.
+    pub fn aground(&self) -> Option<f64> {
+        self.aground
     }
 
     /// Positions passed by own ship, at regular intervals.
@@ -155,6 +175,9 @@ impl World {
             length: p.length,
             beam: p.beam,
         };
+        if self.aground.is_none() && self.area.is_some_and(|a| a.touches(&hull)) {
+            self.aground = Some(time);
+        }
         for target in &mut self.targets {
             let range = (target.position() - hull.position).length();
             if target.closest.is_none_or(|(closest, _)| range < closest) {

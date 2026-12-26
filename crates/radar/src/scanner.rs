@@ -11,6 +11,7 @@ use crate::alarms::{AlarmKind, Alarms, Limits};
 use crate::clutter::Clutter;
 use crate::contact::Contact;
 use crate::echo::{self, Antenna, EchoPoint};
+use crate::land::Land;
 use crate::receiver::{Fluctuation, Random, Receiver};
 use crate::settings::Settings;
 use crate::speed::SpeedInput;
@@ -185,7 +186,7 @@ impl Scanner {
             let last = self.angle as u64;
             let spokes = first.max(last.saturating_sub(SPOKES as u64))..last;
             let antenna = self.antenna(world);
-            let points = echo::echo_points(&antenna, &echo::reflectors(world));
+            let points = echo::world_points(world, &antenna);
             self.paint(world, spokes.clone(), &points);
             self.track(world, spokes, &points);
         }
@@ -212,7 +213,7 @@ impl Scanner {
         if self.settings.transmitting {
             let last = self.angle as u64;
             let antenna = self.antenna(world);
-            let points = echo::echo_points(&antenna, &echo::reflectors(world));
+            let points = echo::world_points(world, &antenna);
             self.paint(world, last..last + SPOKES as u64, &points);
         } else {
             self.video.fill(0);
@@ -360,8 +361,13 @@ impl Scanner {
         let clutter = Clutter::new(world, &antenna, pulse, bin);
         let speckle_grain = GRAIN.max((pulse.echo_length() / bin) as usize);
         let tuning = 10f64.powf(-self.settings.tuning_loss(self.time) / 10.0) as f32;
+        let looks_at = (bin, pulse, self.settings.range_metres() * SPOT_SIZE);
+        let land = world
+            .area
+            .and_then(|area| Land::new(area, &antenna, spokes.clone(), looks_at));
         let sweep = Sweep {
             points: sector,
+            land,
             clutter,
             speckle_grain,
             tuning,
@@ -415,6 +421,12 @@ impl Scanner {
             );
             let scan = number / SPOKES as u64;
             self.add_echoes(&sweep.points, bearing, scan, &passed, &mut power);
+            if let Some(land) = &sweep.land {
+                let grain = sweep.speckle_grain;
+                let count = RANGE_BINS.div_ceil(grain);
+                let sparkle = self.fluctuation.run(scramble(number / DWELL + 1), count);
+                land.add(number, &passed, sparkle, grain, &mut power);
+            }
 
             let noise = self.fluctuation.run(scramble(!number), RANGE_BINS / GRAIN);
             for (grain, n) in power.chunks_mut(GRAIN).zip(noise) {
@@ -494,6 +506,7 @@ impl Scanner {
 /// What the antenna meets while it paints some spokes.
 struct Sweep {
     points: Vec<(usize, EchoPoint)>,
+    land: Option<Land>,
     clutter: Clutter,
     speckle_grain: usize,
     /// Part of the signal left by the tuning.
@@ -515,7 +528,7 @@ fn sparkle_index(scan: u64, point: usize) -> u64 {
 }
 
 /// True bearing of a spoke numbered from the start of the exercise.
-fn spoke_bearing(number: u64) -> f64 {
+pub(crate) fn spoke_bearing(number: u64) -> f64 {
     (number % SPOKES as u64) as f64 / SPOKES as f64 * TAU
 }
 
@@ -525,7 +538,7 @@ fn scramble(number: u64) -> u64 {
 }
 
 /// Relative power received `off` radians away from the axis, both ways.
-fn beam_pattern(off: f32, width: f32) -> f32 {
+pub(crate) fn beam_pattern(off: f32, width: f32) -> f32 {
     let main_lobe = -24.0 * (off / width).powi(2);
     let side_lobes = 10.0 * SIDE_LOBE_GAIN.log10() - 1.2 * off.to_degrees();
     10f32.powf(main_lobe.max(side_lobes) / 10.0)
