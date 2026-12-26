@@ -30,6 +30,27 @@ cargo run --release
 
 Les séparations de la passerelle se déplacent à la souris.
 
+## Navires
+
+Le navire se choisit en bas à droite. Les chiffres sont typiques de chaque type.
+
+| Navire | Vitesse | Demi-tour, barre toute | Arrêt d'urgence |
+|---|---|---|---|
+| Porte-conteneurs 300 m | 22 nd | 3 min 55 | 3 670 m |
+| Vraquier 225 m | 14,5 nd | 4 min 20 | 3 050 m |
+| Ferry 185 m | 24 nd | 1 min 55 | 1 640 m |
+| Caboteur 90 m | 12 nd | 1 min 55 | 700 m |
+| Pétrolier géant 333 m | 15,5 nd | 6 min 50 | 4 990 m |
+| Méthanier 295 m | 19,5 nd | 4 min 20 | 3 590 m |
+| Paquebot 330 m | 22 nd | 3 min 55 | 3 180 m |
+| Roulier 200 m | 19,5 nd | 2 min 45 | 2 260 m |
+| Remorqueur 32 m | 13 nd | 30 s | 210 m |
+| Ravitailleur 85 m | 14 nd | 1 min 20 | 580 m |
+
+Le remorqueur, le ravitailleur et le paquebot ont des **propulseurs orientables** à
+la place de la barre. À 0° ils poussent vers l'avant, à 90° ils font pivoter le
+navire, à 180° ils le freinent.
+
 L'écran de conduite reprend l'organisation d'un *conning display* : les commandes
 restent toujours visibles, et les boutons du bas appellent les panneaux.
 

@@ -166,7 +166,7 @@ fn the_compass_turns_the_eyes() {
 }
 
 #[test]
-fn only_the_ferry_has_a_bow_thruster() {
+fn ships_with_a_bow_thruster_have_its_lever() {
     let mut h = display(ShipModel::Container);
     assert!(h.query_by_label("Bow thruster").is_none());
     h.state_mut().restart(ShipModel::Ferry);
@@ -262,4 +262,26 @@ fn panels_get_darker_at_night() {
         click(&mut h, "Dimmer");
     }
     screenshot(&mut h, "conning_night");
+}
+
+#[test]
+fn drives_are_turned_right_round_from_the_display() {
+    let mut h = display(ShipModel::Tug);
+    screenshot(&mut h, "conning_tug");
+    let r = h.get_by_label("Helm").rect();
+    // Near the starboard end of the scale.
+    let at = pos2(r.right() - r.width() * 0.05, r.top() + 0.24 * r.height());
+    h.hover_at(at);
+    h.drag_at(at);
+    h.run();
+    h.drop_at(at);
+    h.run();
+    let SteeringMode::Manual { rudder } = h.state().world.own.steering else {
+        panic!("she is steered by hand");
+    };
+    assert!(rudder.to_degrees() > 150.0, "{}", rudder.to_degrees());
+    h.state_mut().restart(ShipModel::Supply);
+    h.run();
+    h.get_by_label("Bow thruster");
+    screenshot(&mut h, "conning_supply");
 }

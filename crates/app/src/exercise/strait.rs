@@ -33,11 +33,11 @@ const FLEET: [(VesselKind, f64); 8] = [
     (VesselKind::Container, 18.0),
     (VesselKind::Bulk, 12.5),
     (VesselKind::Tanker, 13.0),
-    (VesselKind::Bulk, 11.0),
-    (VesselKind::Container, 16.0),
-    (VesselKind::Tanker, 11.5),
-    (VesselKind::Ferry, 17.0),
-    (VesselKind::Bulk, 13.5),
+    (VesselKind::Coaster, 11.0),
+    (VesselKind::CarCarrier, 16.0),
+    (VesselKind::Vlcc, 11.5),
+    (VesselKind::Cruise, 17.0),
+    (VesselKind::Gas, 13.5),
 ];
 
 /// Distance between two ships of a lane, in metres, before some are moved.

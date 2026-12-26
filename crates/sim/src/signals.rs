@@ -221,6 +221,48 @@ impl VesselKind {
             Self::Fishing => (2.2, (2.0, 11.0), None, [2.5, 4.0, 4.6], 3.6),
             Self::Sailing => (1.1, (1.3, 15.5), None, [0.7, 4.6, 1.9], 1.9),
             Self::Tug => (2.6, (2.5, 16.5), None, [4.0, 6.0, 7.6], 3.6),
+            Self::Coaster => (
+                5.0,
+                (39.0, 17.4),
+                Some((-36.0, 27.5)),
+                [6.8, -31.5, 12.0],
+                6.5,
+            ),
+            Self::Vlcc => (
+                10.0,
+                (156.0, 27.0),
+                Some((-136.0, 52.0)),
+                [29.8, -125.0, 20.0],
+                12.0,
+            ),
+            Self::Gas => (
+                15.0,
+                (138.0, 33.0),
+                Some((-118.0, 54.0)),
+                [22.8, -108.0, 26.0],
+                17.0,
+            ),
+            Self::Cruise => (
+                14.0,
+                (150.0, 30.0),
+                Some((40.0, 64.0)),
+                [19.8, 118.0, 25.0],
+                16.0,
+            ),
+            Self::CarCarrier => (
+                14.0,
+                (94.0, 31.0),
+                Some((-10.0, 45.0)),
+                [15.8, 78.0, 25.0],
+                16.0,
+            ),
+            Self::Supply => (
+                3.6,
+                (38.0, 16.5),
+                Some((-6.0, 26.0)),
+                [8.8, 20.0, 12.0],
+                5.0,
+            ),
         };
         let on_mast = |(ahead, height): (f64, f64)| [0.0, ahead, height];
         Rig {
@@ -561,16 +603,6 @@ mod tests {
         assert!(!signals.is_lit(Lamp::Stern));
     }
 
-    const KINDS: [VesselKind; 7] = [
-        VesselKind::Container,
-        VesselKind::Bulk,
-        VesselKind::Tanker,
-        VesselKind::Ferry,
-        VesselKind::Fishing,
-        VesselKind::Sailing,
-        VesselKind::Tug,
-    ];
-
     /// Colours seen from a bearing, from the highest light to the lowest.
     fn seen(kind: VesselKind, condition: Condition, speed: f64, bearing: f64) -> Vec<Colour> {
         let mut lights = kind.rig().lights(condition, speed);
@@ -713,7 +745,7 @@ mod tests {
 
     #[test]
     fn lights_are_placed_as_annex_one_requires() {
-        for kind in KINDS {
+        for kind in VesselKind::ALL {
             let rig = kind.rig();
             let above_deck = |place: Place| place[2] - rig.deck;
             // The annex does not limit the height on short vessels.

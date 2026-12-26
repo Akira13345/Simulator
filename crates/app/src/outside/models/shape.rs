@@ -287,15 +287,17 @@ impl Shape {
     /// Outline turned around a vertical axis, from radii and heights above
     /// `base`. The two skins alternate around it.
     pub fn turned(&mut self, outline: &[[f32; 2]], base: Point, skins: [Skin; 2]) {
-        const SIDES: usize = 16;
-        let around = |side: usize| (TAU * side as f32 / SIDES as f32).sin_cos();
+        // Large round tanks need more sides to look round.
+        let widest = outline.iter().map(|p| p[0]).fold(0.0, f32::max);
+        let sides = if widest > 5.0 { 48 } else { 16 };
+        let around = |side: usize| (TAU * side as f32 / sides as f32).sin_cos();
         for pair in outline.windows(2) {
             let [low, high] = [pair[0], pair[1]];
             let (rise, run) = (high[1] - low[1], high[0] - low[0]);
             if rise.abs() + run.abs() < 1e-6 {
                 continue;
             }
-            for side in 0..SIDES {
+            for side in 0..sides {
                 let at = |[radius, height]: [f32; 2], side: usize| {
                     let (sin, cos) = around(side);
                     add(base, [radius * sin, radius * cos, height])
@@ -318,7 +320,7 @@ impl Shape {
                         normal(side),
                     ],
                     [[0.0; 2]; 4],
-                    skins[side * 4 / SIDES % 2],
+                    skins[side * 4 / sides % 2],
                 );
             }
         }
@@ -326,11 +328,11 @@ impl Shape {
 
     /// Ball, or half of one above the base.
     pub fn dome(&mut self, middle: Point, radius: f32, half: bool, skin: Skin) {
-        const RINGS: usize = 8;
+        let rings = if radius > 5.0 { 18 } else { 8 };
         let first = if half { 0.0 } else { -TAU / 4.0 };
-        let outline: Vec<[f32; 2]> = (0..=RINGS)
+        let outline: Vec<[f32; 2]> = (0..=rings)
             .map(|i| {
-                let (sin, cos) = (first + (TAU / 4.0 - first) * i as f32 / RINGS as f32).sin_cos();
+                let (sin, cos) = (first + (TAU / 4.0 - first) * i as f32 / rings as f32).sin_cos();
                 [radius * cos, radius * sin]
             })
             .collect();

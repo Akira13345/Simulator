@@ -19,7 +19,7 @@ Références citées, non fournies dans ce dépôt (documents protégés) :
 | Vue 3D | Vue extérieure plein écran : mer, ciel, avant de son propre navire. Pas d'intérieur de passerelle |
 | Usage | Une personne, un Mac : on prépare l'exercice, puis on le joue |
 | Zones | Pas-de-Calais, et une zone « pleine mer » sans terre |
-| Navires commandés | Porte-conteneurs, vraquier/pétrolier, ferry |
+| Navires commandés | Dix navires marchands : porte-conteneurs, vraquier, ferry, caboteur, pétrolier géant, méthanier, paquebot, roulier, remorqueur et ravitailleur offshore |
 | Modèles 3D | Tous générés par code, volontairement très simples |
 | Dépôt | GitHub public, issues et PR, vérifications lancées en local (pas de GitHub Actions) |
 
@@ -57,7 +57,8 @@ Une seule application, une touche par écran, et un mode écran partagé.
 
 ## 4. Conduite (Élève p. 25-48, 62, 68-71 et 76)
 
-- Télégraphe machine, barre, propulseur d'étrave pour le ferry
+- Télégraphe machine, barre, propulseur d'étrave pour les navires qui en ont un
+- Propulseurs orientables du remorqueur, du ravitailleur et du paquebot, sur 360°
 - Barre (FollowUp), tiller (NonFollowUp) et pilote automatique, en cap ou en route fond
 - HDG, MAG, COG, SOG, SET, DRIFT, ROT, RAD, angle de barre, tours, vent
 - Panneaux Info Card, Man. Info, Instrum (pilote automatique, loch), Signals, Alarms

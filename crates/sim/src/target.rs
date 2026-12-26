@@ -27,10 +27,19 @@ pub enum VesselKind {
     Fishing,
     Sailing,
     Tug,
+    Coaster,
+    /// Very large crude carrier.
+    Vlcc,
+    /// Liquefied natural gas carrier.
+    Gas,
+    Cruise,
+    CarCarrier,
+    /// Offshore supply vessel.
+    Supply,
 }
 
 impl VesselKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 13] = [
         Self::Container,
         Self::Bulk,
         Self::Tanker,
@@ -38,6 +47,12 @@ impl VesselKind {
         Self::Fishing,
         Self::Sailing,
         Self::Tug,
+        Self::Coaster,
+        Self::Vlcc,
+        Self::Gas,
+        Self::Cruise,
+        Self::CarCarrier,
+        Self::Supply,
     ];
 
     /// Length and beam in metres.
@@ -50,6 +65,12 @@ impl VesselKind {
             Self::Fishing => (24.0, 7.0),
             Self::Sailing => (12.0, 4.0),
             Self::Tug => (32.0, 12.0),
+            Self::Coaster => (90.0, 14.0),
+            Self::Vlcc => (333.0, 60.0),
+            Self::Gas => (295.0, 46.0),
+            Self::Cruise => (330.0, 40.0),
+            Self::CarCarrier => (200.0, 32.0),
+            Self::Supply => (85.0, 18.0),
         }
     }
 
@@ -63,6 +84,12 @@ impl VesselKind {
             Self::Fishing => 7.0,
             Self::Sailing => 14.0,
             Self::Tug => 12.0,
+            Self::Coaster => 17.0,
+            Self::Vlcc => 40.0,
+            Self::Gas => 42.0,
+            Self::Cruise => 52.0,
+            Self::CarCarrier => 35.0,
+            Self::Supply => 20.0,
         }
     }
 }

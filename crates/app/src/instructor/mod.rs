@@ -145,5 +145,12 @@ pub fn model_name(model: ShipModel) -> &'static str {
         ShipModel::Container => "Porte-conteneurs 300 m",
         ShipModel::Bulk => "Vraquier 225 m",
         ShipModel::Ferry => "Ferry 185 m",
+        ShipModel::Coaster => "Caboteur 90 m",
+        ShipModel::Vlcc => "Pétrolier géant 333 m",
+        ShipModel::Gas => "Méthanier 295 m",
+        ShipModel::Cruise => "Paquebot 330 m",
+        ShipModel::CarCarrier => "Roulier 200 m",
+        ShipModel::Tug => "Remorqueur 32 m",
+        ShipModel::Supply => "Ravitailleur 85 m",
     }
 }

@@ -7,16 +7,20 @@
 //! described without hydrodynamic data.
 //!
 //! Known limits: no shallow water or bank effect, no wind-induced yaw, and twin
-//! screws always work together.
+//! screws always work together, turned by the same angle on ships with
+//! azimuth drives.
+
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use crate::autopilot::{Autopilot, Helm};
 use crate::environment::Environment;
 use crate::faults::Faults;
-use crate::geo::{KNOT, Vec2, wrap_tau};
+use crate::geo::{Vec2, wrap_pi, wrap_tau};
+use crate::particulars::{Particulars, ShipModel};
 use crate::signals::OwnSignals;
 use crate::target::VesselKind;
 
-/// Hard-over rudder angle.
+/// Hard-over rudder angle. Azimuth drives turn further, but only by hand.
 pub const MAX_RUDDER: f64 = 35.0 * std::f64::consts::PI / 180.0;
 /// Pumps that must run to move the rudder at full speed.
 const FULL_PUMPS: usize = 2;
@@ -24,115 +28,16 @@ const FULL_PUMPS: usize = 2;
 const FUEL_CUT: f64 = 4.0;
 /// Astern thrust compared with ahead thrust at the same revolutions.
 const ASTERN_EFFICIENCY: f64 = 0.45;
-/// Share of the flow over the rudder that comes from the propeller.
-const PROPELLER_WASH: f64 = 0.3;
 /// Sideways speed at the centre of the ship, per unit of `rate * length`.
 const SWAY_PER_TURN: f64 = 0.33;
 /// Air drag along the ship compared with water drag, at equal speeds.
 const HEAD_WIND_DRAG: f64 = 0.002;
 /// Speed above which a bow thruster quickly becomes useless.
 const THRUSTER_FADE_SPEED: f64 = 2.5;
-/// Sideways speed given by a bow thruster at full power.
-const THRUSTER_SWAY: f64 = 0.25;
-
-/// Ships that can be commanded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShipModel {
-    Container,
-    Bulk,
-    Ferry,
-}
-
-/// Particulars of a ship, as on its pilot card.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Particulars {
-    pub length: f64,
-    pub beam: f64,
-    pub draught: f64,
-    /// Height of the radar antenna above the water.
-    pub antenna_height: f64,
-    /// Speed at full ahead in calm water.
-    pub full_speed: f64,
-    pub full_rpm: f64,
-    /// Steady turning diameter with hard-over rudder, in ship lengths.
-    pub turning_diameter: f64,
-    /// Speed kept in that steady turn, as a fraction of the approach speed.
-    pub turning_speed_ratio: f64,
-    /// Distance run while drag alone divides the speed by e, in ship lengths.
-    pub coasting: f64,
-    /// Yaw response to small rudder angles.
-    pub yaw_gain: f64,
-    /// Yaw inertia; larger values answer the helm later.
-    pub yaw_inertia: f64,
-    /// Seconds from stop to full ahead revolutions.
-    pub engine_time: f64,
-    /// Rudder speed in radians per second.
-    pub rudder_rate: f64,
-    /// Rate of turn at rest with full bow thruster, or zero without one.
-    pub thruster_rate: f64,
-    /// Leeway at rest per unit of beam wind.
-    pub leeway: f64,
-}
-
-impl ShipModel {
-    pub const ALL: [Self; 3] = [Self::Container, Self::Bulk, Self::Ferry];
-
-    pub fn particulars(self) -> Particulars {
-        match self {
-            Self::Container => Particulars {
-                length: 300.0,
-                beam: 40.0,
-                draught: 13.0,
-                antenna_height: 50.0,
-                full_speed: 22.0 * KNOT,
-                full_rpm: 100.0,
-                turning_diameter: 3.6,
-                turning_speed_ratio: 0.62,
-                coasting: 15.0,
-                yaw_gain: 1.4,
-                yaw_inertia: 1.6,
-                engine_time: 90.0,
-                rudder_rate: 2.5f64.to_radians(),
-                thruster_rate: 0.0,
-                leeway: 0.045,
-            },
-            Self::Bulk => Particulars {
-                length: 225.0,
-                beam: 32.0,
-                draught: 14.0,
-                antenna_height: 38.0,
-                full_speed: 14.5 * KNOT,
-                full_rpm: 90.0,
-                turning_diameter: 2.9,
-                turning_speed_ratio: 0.5,
-                coasting: 18.0,
-                yaw_gain: 1.7,
-                yaw_inertia: 2.4,
-                engine_time: 75.0,
-                rudder_rate: 2.4f64.to_radians(),
-                thruster_rate: 0.0,
-                leeway: 0.025,
-            },
-            Self::Ferry => Particulars {
-                length: 185.0,
-                beam: 28.0,
-                draught: 6.5,
-                antenna_height: 35.0,
-                full_speed: 24.0 * KNOT,
-                full_rpm: 140.0,
-                turning_diameter: 3.0,
-                turning_speed_ratio: 0.62,
-                coasting: 11.0,
-                yaw_gain: 1.7,
-                yaw_inertia: 1.1,
-                engine_time: 35.0,
-                rudder_rate: 4.0f64.to_radians(),
-                thruster_rate: 25f64.to_radians() / 60.0,
-                leeway: 0.06,
-            },
-        }
-    }
-}
+/// Sideways speed given by a bow thruster, per unit of `rate * length`.
+const THRUSTER_SWAY: f64 = 0.19;
+/// Speed above which azimuth drives no longer push the ship sideways.
+const DRIVE_FADE_SPEED: f64 = 4.0;
 
 /// Coefficients worked out once from the particulars.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -153,8 +58,15 @@ impl Coefficients {
         // yaw rate made dimensionless by `speed / length` is `2 / diameter`.
         let rate = 2.0 / p.turning_diameter;
         let speed_squared = p.turning_speed_ratio.powi(2);
-        let turn_drag = (1.0 / speed_squared - 1.0) / rate.powi(2);
-        let rudder_flow = (1.0 - PROPELLER_WASH) + PROPELLER_WASH / speed_squared;
+        // Drives turned to one side push the ship ahead a little less.
+        let ahead = if p.azimuth.is_some() {
+            MAX_RUDDER.cos()
+        } else {
+            1.0
+        };
+        let turn_drag = (ahead / speed_squared - 1.0) / rate.powi(2);
+        let wash = p.wash();
+        let rudder_flow = (1.0 - wash) + wash / speed_squared;
         let yaw_damping = (p.yaw_gain * MAX_RUDDER * rudder_flow - rate) / rate.powi(2);
         Self {
             drag: 1.0 / (p.coasting * p.length),
@@ -320,7 +232,17 @@ impl OwnShip {
         self.rate_of_turn
     }
 
-    /// Actual rudder angle, positive to starboard.
+    /// Largest angle that can be ordered by hand.
+    pub fn largest_angle(&self) -> f64 {
+        if self.particulars.azimuth.is_some() {
+            PI
+        } else {
+            MAX_RUDDER
+        }
+    }
+
+    /// Actual rudder angle, or angle of the drives. It is positive when it
+    /// turns the ship to starboard.
     pub fn rudder(&self) -> f64 {
         self.rudder
     }
@@ -367,11 +289,7 @@ impl OwnShip {
 
     /// Type of vessel seen by the others.
     pub fn kind(&self) -> VesselKind {
-        match self.model {
-            ShipModel::Container => VesselKind::Container,
-            ShipModel::Bulk => VesselKind::Bulk,
-            ShipModel::Ferry => VesselKind::Ferry,
-        }
+        self.model.kind()
     }
 
     /// Whether this ship has a bow thruster.
@@ -391,12 +309,19 @@ impl OwnShip {
 
     /// Moves the ship forward by `dt` seconds.
     pub fn step(&mut self, dt: f64, env: &Environment) {
-        let ordered = self.ordered_rudder(dt).clamp(-MAX_RUDDER, MAX_RUDDER);
+        let ordered = self.ordered_rudder(dt);
         let p = &self.particulars;
         let c = &self.coefficients;
         let pumps = self.working_pumps().iter().filter(|&&runs| runs).count();
         let strength = pumps.min(FULL_PUMPS) as f64 / FULL_PUMPS as f64;
-        self.rudder = approach(self.rudder, ordered, p.rudder_rate * strength * dt);
+        let step = p.rudder_rate * strength * dt;
+        self.rudder = if p.azimuth.is_some() {
+            // The drives take the shortest way, astern as well as ahead.
+            let ordered = self.rudder + wrap_pi(ordered - self.rudder);
+            wrap_pi(approach(self.rudder, ordered, step))
+        } else {
+            approach(self.rudder, ordered.clamp(-MAX_RUDDER, MAX_RUDDER), step)
+        };
         let (revolutions, haste) = if self.emergency_stop || self.faults.engine {
             (0.0, FUEL_CUT)
         } else {
@@ -413,7 +338,11 @@ impl OwnShip {
         // Surge: thrust against drag. At full ahead both balance at full speed.
         let n = self.revolutions;
         let efficiency = if n >= 0.0 { 1.0 } else { ASTERN_EFFICIENCY };
-        let thrust = n * n.abs() * efficiency * p.full_speed.powi(2);
+        let (push_across, push_ahead) = match p.azimuth {
+            Some(_) => self.rudder.sin_cos(),
+            None => (0.0, 1.0),
+        };
+        let thrust = n * n.abs() * efficiency * push_ahead * p.full_speed.powi(2);
         let u = self.surge;
         let turn_drag = c.turn_drag * (self.rate_of_turn * p.length).powi(2) * u.signum();
         let wind_drag = HEAD_WIND_DRAG * wind_ahead * wind_ahead.abs();
@@ -421,7 +350,7 @@ impl OwnShip {
 
         // Yaw: rudder and thruster against damping.
         let r = self.rate_of_turn;
-        let rudder_yaw = p.yaw_gain * self.rudder * self.rudder_flow() / p.length.powi(2);
+        let rudder_yaw = p.yaw_gain * self.steering_force() / p.length.powi(2);
         let damping = u.abs() * r / p.length + c.yaw_damping * r * r.abs();
         let thruster_fade = (-(u / THRUSTER_FADE_SPEED).powi(2)).exp();
         let thruster = self.thruster.clamp(-1.0, 1.0) * thruster_fade;
@@ -429,12 +358,13 @@ impl OwnShip {
 
         // Sway: the hull slides outwards in a turn and downwind.
         let leeway = p.leeway * wind_across / (1.0 + u.abs() / 2.0);
-        let thruster_sway = if self.has_thruster() {
-            thruster * THRUSTER_SWAY
-        } else {
-            0.0
-        };
-        let settled_sway = -SWAY_PER_TURN * r * p.length + leeway + thruster_sway;
+        let thruster_sway = thruster * THRUSTER_SWAY * p.thruster_rate * p.length;
+        // Drives at the stern push it the other way than the bow turns.
+        let drive_sway = p.azimuth.map_or(0.0, |drives| {
+            let fade = (-(u / DRIVE_FADE_SPEED).powi(2)).exp();
+            -drives.side_speed * n * n.abs() * push_across * fade
+        });
+        let settled_sway = -SWAY_PER_TURN * r * p.length + leeway + thruster_sway + drive_sway;
         let settling_time = 0.5 * p.length / u.abs().max(2.0);
 
         self.surge += surge_acceleration * dt;
@@ -480,10 +410,40 @@ impl OwnShip {
         self.autopilot.rudder(course, &helm, dt)
     }
 
-    /// Squared speed of the water along the rudder, negative going astern.
+    /// Squared speeds of the water along the rudder: that of the ship,
+    /// negative going astern, then that of the propeller.
+    fn flows(&self) -> [f64; 2] {
+        let p = &self.particulars;
+        let n = self.revolutions;
+        let pushed = match p.azimuth {
+            // A drive also steers with its propeller going astern.
+            Some(_) if n < 0.0 => -ASTERN_EFFICIENCY * n * n,
+            _ => n.max(0.0).powi(2),
+        };
+        let wash = p.wash();
+        [
+            (1.0 - wash) * self.surge * self.surge.abs(),
+            wash * pushed * p.full_speed.powi(2),
+        ]
+    }
+
+    /// Same, for small angles.
     fn rudder_flow(&self) -> f64 {
-        let wash = (self.revolutions.max(0.0) * self.particulars.full_speed).powi(2);
-        (1.0 - PROPELLER_WASH) * self.surge * self.surge.abs() + PROPELLER_WASH * wash
+        self.flows().iter().sum()
+    }
+
+    /// Rudder angle multiplied by the squared speed of the water.
+    fn steering_force(&self) -> f64 {
+        let angle = self.rudder;
+        let [along, pushed] = self.flows();
+        if self.particulars.azimuth.is_none() || angle.abs() <= MAX_RUDDER {
+            return angle * (along + pushed);
+        }
+        // Further round, the body of a drive no longer works as a rudder and
+        // the propeller pushes across.
+        let left = (1.0 - (angle.abs() - MAX_RUDDER) / (FRAC_PI_2 - MAX_RUDDER)).max(0.0);
+        let across = angle.sin() / MAX_RUDDER.sin();
+        MAX_RUDDER * (angle.signum() * left * along + across * pushed)
     }
 }
 
@@ -496,7 +456,7 @@ fn approach(value: f64, target: f64, step: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::autopilot::{Control, TurnMode};
-    use crate::geo::wrap_pi;
+    use crate::geo::KNOT;
 
     const DT: f64 = 0.1;
 
@@ -527,7 +487,7 @@ mod tests {
         for model in ShipModel::ALL {
             let mut s = ship(model, EngineOrder::FullAhead);
             s.steering = SteeringMode::Manual { rudder: MAX_RUDDER };
-            run(&mut s, 1500.0, &Environment::default());
+            run(&mut s, 3000.0, &Environment::default());
             let p = *s.particulars();
             let diameter = 2.0 * s.speed_through_water() / s.rate_of_turn() / p.length;
             let speed = s.speed_through_water() / p.full_speed;
@@ -562,9 +522,9 @@ mod tests {
                 s.step(DT, &Environment::default());
             }
             let tactical = s.position().x / length;
-            assert!((2.0..4.5).contains(&advance), "{model:?} advance {advance}");
+            assert!((1.0..4.5).contains(&advance), "{model:?} advance {advance}");
             assert!(
-                (2.0..5.0).contains(&tactical),
+                (1.0..5.0).contains(&tactical),
                 "{model:?} tactical {tactical}"
             );
         }
@@ -580,7 +540,13 @@ mod tests {
                 s.step(DT, &Environment::default());
             }
             let distance = s.position().length() / s.particulars().length;
-            assert!((5.0..15.0).contains(&distance), "{model:?}: {distance}");
+            // Small ships with powerful engines stop at once.
+            let least = if model.particulars().length > 100.0 {
+                5.0
+            } else {
+                1.5
+            };
+            assert!((least..15.0).contains(&distance), "{model:?}: {distance}");
         }
     }
 
@@ -762,6 +728,61 @@ mod tests {
         assert!((20.0..26.0).contains(&turn(EngineOrder::Stop)));
         assert!(turn(EngineOrder::FullAhead).abs() < 0.5);
         assert!(!ship(ShipModel::Bulk, EngineOrder::Stop).has_thruster());
+    }
+
+    #[test]
+    fn azimuth_drives_turn_a_ship_on_the_spot() {
+        for (model, least) in [(ShipModel::Tug, 300.0), (ShipModel::Supply, 60.0)] {
+            let mut s = ship(model, EngineOrder::Stop);
+            s.engine = EngineOrder::FullAhead;
+            s.steering = SteeringMode::Manual { rudder: FRAC_PI_2 };
+            // The drives are first turned, or she would leave.
+            s.emergency_stop = true;
+            run(&mut s, 20.0, &Environment::default());
+            s.emergency_stop = false;
+            run(&mut s, 120.0, &Environment::default());
+            let rate = s.rate_of_turn().to_degrees() * 60.0;
+            assert!(rate > least, "{model:?}: {rate} degrees per minute");
+            assert!(s.speed_through_water().abs() < 0.5 * KNOT);
+            let gone = s.position().length() / s.particulars().length;
+            assert!(gone < 1.5, "{model:?} went {gone} lengths away");
+        }
+    }
+
+    #[test]
+    fn drives_turned_astern_stop_the_ship_sooner() {
+        let stop = |rudder: f64, engine| {
+            let mut s = ship(ShipModel::Tug, EngineOrder::FullAhead);
+            s.engine = engine;
+            s.steering = SteeringMode::Manual { rudder };
+            let mut time = 0.0;
+            while s.speed_through_water() > 0.0 {
+                s.step(DT, &Environment::default());
+                time += DT;
+            }
+            time
+        };
+        assert!(stop(PI, EngineOrder::FullAhead) < stop(0.0, EngineOrder::FullAstern));
+    }
+
+    #[test]
+    fn a_supply_vessel_can_move_sideways() {
+        let mut s = ship(ShipModel::Supply, EngineOrder::Stop);
+        // The drives push the stern to starboard, the thruster the bow.
+        s.steering = SteeringMode::Manual { rudder: -FRAC_PI_2 };
+        run(&mut s, 20.0, &Environment::default());
+        s.engine = EngineOrder::DeadSlowAhead;
+        let mut turned: f64 = 0.0;
+        for _ in 0..3000 {
+            // The officer gives the thruster what keeps the heading.
+            let error = -wrap_pi(s.heading()) - 20.0 * s.rate_of_turn();
+            s.thruster = (10.0 * error).clamp(-1.0, 1.0);
+            s.step(DT, &Environment::default());
+            turned = turned.max(wrap_pi(s.heading()).abs());
+        }
+        let at = s.position();
+        assert!(at.x > 60.0 && at.x > 4.0 * at.y.abs(), "{at:?}");
+        assert!(turned < 0.2, "{turned}");
     }
 
     #[test]

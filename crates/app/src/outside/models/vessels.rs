@@ -1,348 +1,9 @@
-//! Each type of vessel, fully made by the code.
+//! The first vessels: each function makes one type.
 
 use super::hull::Hull;
+use super::parts::*;
 use super::shape::{Material, Point, Shape, Skin};
 use super::{BLACK, BUFF, GLASS, ORANGE, PAINT, RED, STEEL, WHITE};
-
-const HULL: Skin = PAINT.made_of(Material::Hull);
-const CABIN: Skin = WHITE.made_of(Material::Cabin);
-const ROOF: Skin = Skin([150, 156, 154, 255], Material::Deck);
-const RED_DECK: Skin = Skin([118, 58, 47, 255], Material::Deck);
-const HATCH: Skin = Skin([132, 70, 56, 255], Material::Deck);
-const DARK: Skin = Skin::paint(46, 48, 52);
-const PIPE: Skin = Skin::paint(150, 74, 58);
-const SAIL: Skin = Skin([238, 236, 228, 255], Material::Cloth);
-const NET: Skin = Skin([42, 92, 84, 255], Material::Cloth);
-const CONTAINERS: [Skin; 10] = [
-    container_paint(142, 46, 36),
-    container_paint(30, 66, 116),
-    container_paint(58, 104, 76),
-    container_paint(196, 108, 40),
-    container_paint(170, 172, 170),
-    container_paint(92, 38, 52),
-    container_paint(44, 100, 132),
-    container_paint(122, 60, 44),
-    container_paint(204, 200, 188),
-    container_paint(26, 46, 78),
-];
-
-const fn container_paint(red: u8, green: u8, blue: u8) -> Skin {
-    Skin([red, green, blue, 255], Material::Container)
-}
-
-/// Number that looks random, the same for each place.
-fn pick(a: usize, b: usize, c: usize) -> usize {
-    let mixed =
-        a.wrapping_mul(73_856_093) ^ b.wrapping_mul(19_349_663) ^ c.wrapping_mul(83_492_791);
-    (mixed ^ (mixed >> 13)).wrapping_mul(1_274_126_177) >> 16
-}
-
-/// Height of the floor of the wheelhouse, and its front.
-struct Bridge {
-    /// Back and front of the wheelhouse.
-    y: [f32; 2],
-    floor: f32,
-    /// From one wing to the other.
-    wings: f32,
-    width: f32,
-}
-
-impl Shape {
-    fn mast(&mut self, y: f32, z: [f32; 2], width: f32) {
-        self.centred(width, [y - width / 2.0, y + width / 2.0], z, BUFF);
-    }
-
-    /// Mast with a radar, yards and aerials, up to a light.
-    fn signal_mast(&mut self, y: f32, z: [f32; 2]) {
-        let tall = z[1] - z[0];
-        self.bar([0.0, y, z[0]], [0.0, y, z[1]], 0.6, WHITE);
-        for side in [-1.0, 1.0] {
-            self.bar(
-                [side * 1.6, y - 1.4, z[0]],
-                [0.0, y, z[0] + tall * 0.7],
-                0.25,
-                WHITE,
-            );
-        }
-        let yard = z[0] + tall * 0.72;
-        self.bar([-3.4, y, yard], [3.4, y, yard], 0.2, WHITE);
-        for (part, wide) in [(0.38, 3.6), (0.56, 2.6)] {
-            let level = z[0] + tall * part;
-            self.centred(1.4, [y, y + 1.8], [level - 0.12, level], WHITE);
-            self.centred(0.5, [y + 0.9, y + 1.4], [level, level + 0.5], WHITE);
-            self.centred(wide, [y + 1.0, y + 1.3], [level + 0.5, level + 0.8], WHITE);
-        }
-        for side in [-2.9, 2.6] {
-            self.bar([side, y, yard], [side, y, yard + tall * 0.35], 0.07, WHITE);
-        }
-    }
-
-    /// Decks of cabins, one above the other, each with a thin edge. `terrace`
-    /// is how much shorter the upper half is, aft.
-    fn cabins(&mut self, width: f32, y: [f32; 2], z: [f32; 2], terrace: f32) {
-        let count = ((z[1] - z[0]) / 2.9).round().max(1.0);
-        let height = (z[1] - z[0]) / count;
-        let sides = [-width / 2.0, width / 2.0];
-        let step = (count / 2.0).ceil();
-        for deck in 1..=count as usize {
-            let level = z[0] + height * deck as f32;
-            let is_upper = deck as f32 > step;
-            let stern = y[0] + if is_upper { terrace } else { 0.0 };
-            self.walls(sides, [stern, y[1]], [level - height, level], CABIN);
-            let out = 0.45;
-            self.centred(
-                width + 2.0 * out,
-                [stern - out, y[1] + out],
-                [level - 0.18, level],
-                WHITE,
-            );
-        }
-        if terrace > 0.0 {
-            let level = z[0] + height * step;
-            self.top(sides, [y[0], y[0] + terrace], level + 0.02, ROOF);
-            let [port, starboard] = sides;
-            let line = [
-                [port, y[0] + terrace, level],
-                [port, y[0], level],
-                [starboard, y[0], level],
-                [starboard, y[0] + terrace, level],
-            ];
-            self.rail(&line, 1.1, WHITE);
-        }
-    }
-
-    /// Wheelhouse with leaning windows and open wings.
-    fn wheelhouse(&mut self, bridge: &Bridge) {
-        let Bridge {
-            y, floor, width, ..
-        } = *bridge;
-        let half = width / 2.0;
-        self.wings(bridge);
-        self.centred(width, y, [floor, floor + 1.1], WHITE);
-        // Windows all around, leaning forward.
-        let (sill, head) = (floor + 1.1, floor + 2.4);
-        let lean = 0.35;
-        let low = [[-half, y[0]], [half, y[0]], [half, y[1]], [-half, y[1]]];
-        let high = [
-            [-half - lean * 0.5, y[0]],
-            [half + lean * 0.5, y[0]],
-            [half + lean * 0.5, y[1] + lean],
-            [-half - lean * 0.5, y[1] + lean],
-        ];
-        for i in 0..4 {
-            let j = (i + 1) % 4;
-            let raise = |p: [f32; 2], z: f32| [p[0], p[1], z];
-            self.face(
-                [
-                    raise(low[i], sill),
-                    raise(low[j], sill),
-                    raise(high[j], head),
-                    raise(high[i], head),
-                ],
-                GLASS,
-            );
-        }
-        let roof = [y[0] - 0.4, y[1] + 0.9];
-        self.centred(width + 1.2, roof, [head, head + 0.45], WHITE);
-        self.top([-half, half], y, head + 0.47, ROOF);
-        self.rail_around([-half, half], y, head + 0.45, WHITE);
-        // Aerials under their domes.
-        let ball = (0.2 + width * 0.05).min(1.0);
-        for (x, size) in [(half * 0.62, ball), (-half * 0.7, ball * 0.55)] {
-            let foot = [x, y[0] + 1.5 * ball, head + 0.4];
-            self.tube(foot, [foot[0], foot[1], foot[2] + size], size * 0.3, WHITE);
-            self.dome([foot[0], foot[1], foot[2] + size * 1.6], size, false, WHITE);
-        }
-    }
-
-    /// Platforms on both sides of the wheelhouse.
-    fn wings(&mut self, bridge: &Bridge) {
-        let Bridge {
-            y, floor, wings, ..
-        } = *bridge;
-        let depth = [(y[1] - 4.2).max(y[0]), y[1] - 0.4];
-        self.centred(wings, depth, [floor - 0.35, floor], WHITE);
-        let half = wings / 2.0;
-        for side in [-1.0, 1.0] {
-            let edge = side * half;
-            let [low, high] = [edge.min(edge - side * 0.12), edge.max(edge - side * 0.12)];
-            self.block([low, high], depth, [floor, floor + 1.15], WHITE);
-            let inner = side * bridge.width / 2.0;
-            let front = [edge.min(inner), edge.max(inner)];
-            self.block(
-                front,
-                [depth[1] - 0.12, depth[1]],
-                [floor, floor + 1.15],
-                WHITE,
-            );
-            // Bracket under the wing.
-            self.bar(
-                [edge - side * 0.8, (depth[0] + depth[1]) / 2.0, floor - 0.3],
-                [inner, (depth[0] + depth[1]) / 2.0, floor - 4.5],
-                0.35,
-                WHITE,
-            );
-        }
-    }
-
-    /// Funnel in the colours of the ship, with its pipes.
-    fn funnel(&mut self, width: f32, y: [f32; 2], z: [f32; 2]) {
-        let tall = z[1] - z[0];
-        let slope = (y[1] - y[0]) * 0.18;
-        let half = width / 2.0;
-        let band = [z[0] + tall * 0.68, z[0] + tall * 0.84];
-        let front = |z_at: f32| y[1] - slope * (z_at - z[0]) / tall;
-        for (low, high, skin) in [
-            (z[0], band[0], PAINT),
-            (band[0], band[1], WHITE),
-            (band[1], z[1], DARK),
-        ] {
-            let ring = |z_at: f32| {
-                [
-                    [-half, y[0], z_at],
-                    [half, y[0], z_at],
-                    [half, front(z_at) - half * 0.4, z_at],
-                    [half * 0.5, front(z_at), z_at],
-                    [-half * 0.5, front(z_at), z_at],
-                    [-half, front(z_at) - half * 0.4, z_at],
-                ]
-            };
-            let (a, b) = (ring(low), ring(high));
-            for i in 0..6 {
-                let j = (i + 1) % 6;
-                self.face([a[i], a[j], b[j], b[i]], skin);
-            }
-            if high == z[1] {
-                self.face([b[0], b[1], b[2], b[5]], DARK);
-                self.face([b[5], b[2], b[3], b[4]], DARK);
-            }
-        }
-        for (x, along) in [(-0.22, 0.3), (0.2, 0.32), (0.0, 0.55), (-0.18, 0.7)] {
-            let at = [x * width, y[0] + (y[1] - slope - y[0]) * along, z[1] - 0.2];
-            self.tube(at, [at[0], at[1] - 0.5, z[1] + 1.8], width * 0.07, BLACK);
-        }
-    }
-
-    /// Closed lifeboat.
-    fn lifeboat(&mut self, middle: Point, along: Point, size: f32) {
-        let end = |part: f32| [0, 1, 2].map(|i| middle[i] + along[i] * size * part);
-        self.tube(end(-0.36), end(0.36), size * 0.17, ORANGE);
-        self.dome(end(0.36), size * 0.17, false, ORANGE);
-        self.dome(end(-0.36), size * 0.17, false, ORANGE);
-        let top = end(-0.12);
-        self.dome(
-            [top[0], top[1], top[2] + size * 0.12],
-            size * 0.11,
-            false,
-            ORANGE,
-        );
-    }
-
-    /// Winches, bollards and vents near the bow, between two distances.
-    fn bow_gear(&mut self, y: [f32; 2], deck: f32, width: f32, size: f32) {
-        let middle = (y[0] + y[1]) / 2.0;
-        for side in [-1.0, 1.0] {
-            let x = side * width * 0.22;
-            let axle = deck + 1.0 * size;
-            self.tube(
-                [x - 1.6 * size, middle, axle],
-                [x + 1.6 * size, middle, axle],
-                0.35 * size,
-                STEEL,
-            );
-            for (from, to, radius) in [(-1.3, -0.3, 0.85), (0.1, 0.9, 0.75)] {
-                self.tube(
-                    [x + from * size, middle, axle],
-                    [x + to * size, middle, axle],
-                    radius * size,
-                    DARK,
-                );
-            }
-            self.block(
-                [x + 1.0 * size, x + 1.9 * size],
-                [middle - 0.7 * size, middle + 0.7 * size],
-                [deck, deck + 1.5 * size],
-                BUFF,
-            );
-            // Chain that goes down to the anchor.
-            self.bar(
-                [x - 0.8 * size, middle + 0.6 * size, axle],
-                [x * 0.85, y[1] - 0.12 * (y[1] - y[0]), deck + 0.3 * size],
-                0.28 * size,
-                BLACK,
-            );
-            for (part, away) in [(0.05, 0.40), (0.42, 0.42), (0.85, 0.28)] {
-                let at = [side * width * away, y[0] + (y[1] - y[0]) * part, deck];
-                for shift in [-0.45, 0.45] {
-                    let foot = [at[0], at[1] + shift * size, deck];
-                    self.tube(
-                        foot,
-                        [foot[0], foot[1], deck + 0.9 * size],
-                        0.22 * size,
-                        BLACK,
-                    );
-                }
-            }
-            let vent = [side * width * 0.10, y[0] + 1.0 * size, deck];
-            self.turned(
-                &[
-                    [0.3 * size, 0.0],
-                    [0.3 * size, 1.2 * size],
-                    [0.6 * size, 1.3 * size],
-                    [0.6 * size, 1.7 * size],
-                    [0.0, 1.9 * size],
-                ],
-                vent,
-                [WHITE; 2],
-            );
-        }
-    }
-
-    /// Crane that turns on a post, with its jib laid towards a point.
-    fn crane(&mut self, foot: Point, top: f32, jib: Point) {
-        self.turned(&[[1.5, 0.0], [1.35, top - foot[2] - 3.0]], foot, [BUFF; 2]);
-        let [x, y, _] = foot;
-        self.block(
-            [x - 1.9, x + 1.9],
-            [y - 2.2, y + 1.8],
-            [top - 3.0, top],
-            BUFF,
-        );
-        self.block(
-            [x + 1.9, x + 3.0],
-            [y + 0.2, y + 1.9],
-            [top - 2.6, top - 0.6],
-            GLASS,
-        );
-        self.bar([x, y - 1.2, top], [x, y - 0.2, top + 3.4], 0.7, BUFF);
-        let start = [x, y + 1.6, top - 2.3];
-        self.girder(start, jib, 1.3, BUFF);
-        for side in [-0.4, 0.4] {
-            self.bar(
-                [x + side, y - 0.2, top + 3.3],
-                [jib[0] + side, jib[1] - 1.0, jib[2] + 0.4],
-                0.09,
-                BLACK,
-            );
-        }
-        self.bar(jib, [jib[0], jib[1], jib[2] - 4.0], 0.10, BLACK);
-        self.block(
-            [jib[0] - 0.4, jib[0] + 0.4],
-            [jib[1] - 0.4, jib[1] + 0.4],
-            [jib[2] - 5.0, jib[2] - 4.0],
-            BLACK,
-        );
-    }
-
-    fn ladder_and_flag(&mut self, half: f32, deck: f32, light: f32) {
-        self.bar(
-            [0.0, -half + 0.3, deck],
-            [0.0, -half + 0.3, light],
-            0.14,
-            WHITE,
-        );
-    }
-}
 
 pub fn container(shape: &mut Shape, own: bool) {
     let hull = Hull {
@@ -389,18 +50,12 @@ pub fn container(shape: &mut Shape, own: bool) {
         shape.wheelhouse(&bridge);
         shape.signal_mast(-80.0, [46.4, 57.0]);
     }
-    shape.both([19.2, 20.4], [-75.5, -72.6], [20.8, 23.0], WHITE);
+    shape.side_lights([20.2, -74.0, 22.0], 16.0);
     shape.funnel(11.0, [-109.0, -96.0], [12.0, 42.0]);
     shape.lifeboat([17.2, -91.0, 22.0], [0.0, 1.0, 0.0], 9.0);
     shape.lifeboat([-17.2, -91.0, 22.0], [0.0, 1.0, 0.0], 9.0);
     shape.both([15.5, 18.8], [-95.5, -86.5], [12.0, 20.2], WHITE);
-    for side in [-1.0, 1.0] {
-        let mut edge = hull.edge(-149.8, 128.0, 0.25);
-        for point in &mut edge {
-            point[0] *= side;
-        }
-        shape.rail(&edge, 1.1, WHITE);
-    }
+    shape.deck_rails(&hull, -149.8, 128.0);
     shape.ladder_and_flag(150.0, 12.0, 15.5);
     // The officer of another ship does not need to see over them.
     boxes(shape, if own { 0 } else { 2 });
@@ -540,7 +195,7 @@ pub fn bulk(shape: &mut Shape, own: bool) {
         shape.wheelhouse(&bridge);
         shape.signal_mast(-97.0, [31.8, 41.0]);
     }
-    shape.both([15.0, 16.0], [-92.0, -90.0], [15.8, 18.0], WHITE);
+    shape.side_lights([15.8, -91.0, 17.0], 12.5);
     shape.funnel(7.0, [-111.0, -103.6], [8.0, 30.0]);
     // Lifeboat ready to slide off the stern.
     shape.lifeboat([7.5, -108.4, 15.0], [0.0, -0.85, -0.5], 7.0);
@@ -572,13 +227,7 @@ pub fn bulk(shape: &mut Shape, own: bool) {
             shape.centred(3.0, [y - 1.0, y + 1.0], [11.2, 13.0], WHITE);
         }
     }
-    for side in [-1.0, 1.0] {
-        let mut edge = hull.edge(-112.3, 98.4, 0.2);
-        for point in &mut edge {
-            point[0] *= side;
-        }
-        shape.rail(&edge, 1.1, WHITE);
-    }
+    shape.deck_rails(&hull, -112.3, 98.4);
     shape.ladder_and_flag(112.5, 8.0, 11.0);
 }
 
@@ -604,70 +253,12 @@ pub fn tanker(shape: &mut Shape) {
         width: 26.0,
     });
     shape.signal_mast(-101.0, [33.0, 42.0]);
-    shape.both([21.0, 22.0], [-96.0, -94.0], [15.8, 18.0], WHITE);
+    shape.side_lights([21.8, -95.0, 17.0], 16.5);
     shape.funnel(9.0, [-121.0, -110.0], [8.0, 31.0]);
     shape.lifeboat([11.0, -120.0, 15.5], [0.0, -0.85, -0.5], 8.0);
     shape.block([9.4, 12.6], [-122.0, -115.0], [8.0, 12.6], WHITE);
-    // Pipes along the deck, on low trestles, and the walkway above.
-    for (i, x) in [-3.6f32, -2.6, -1.5, 0.6, 1.6, 2.7].into_iter().enumerate() {
-        let radius = [0.42, 0.3, 0.42, 0.42, 0.3, 0.42][i];
-        shape.tube([x, -90.0, 9.6], [x, 100.0, 9.6], radius, PIPE);
-    }
-    shape.centred(1.6, [-92.0, 108.0], [11.2, 11.4], STEEL);
-    for side in [-0.8, 0.8] {
-        shape.rail(&[[side, -92.0, 11.4], [side, 108.0, 11.4]], 1.1, WHITE);
-    }
-    for i in 0..20 {
-        let y = -88.0 + 10.0 * i as f32;
-        shape.centred(8.6, [y - 0.25, y + 0.25], [8.0, 9.1], RED_DECK);
-        shape.both([0.6, 0.8], [y - 0.1, y + 0.1], [9.0, 11.2], STEEL);
-    }
-    // Manifold amidships, where the hoses are fixed.
-    for i in 0..5 {
-        let y = -4.0 + 2.0 * i as f32;
-        shape.tube([-18.5, y, 9.9], [18.5, y, 9.9], 0.45, PIPE);
-        for x in [-18.6f32, 18.6] {
-            shape.tube([x - 0.15, y, 9.9], [x + 0.15, y, 9.9], 0.75, STEEL);
-        }
-    }
-    shape.both([16.5, 20.0], [-6.0, 6.0], [8.0, 8.6], STEEL);
-    shape.crane([6.0, 7.5, 8.0], 20.0, [6.0, 23.0, 14.5]);
-    shape.crane([-6.0, 7.5, 8.0], 20.0, [-6.0, 23.0, 14.5]);
-    // Tanks have hatches and tall vents.
-    for tank in 0..6 {
-        let y = -78.0 + 31.0 * tank as f32;
-        for side in [-1.0, 1.0] {
-            shape.turned(
-                &[[1.1, 0.0], [1.1, 1.1], [0.0, 1.3]],
-                [side * 12.0, y, 8.0],
-                [PIPE; 2],
-            );
-            shape.tube(
-                [side * 15.0, y + 8.0, 8.0],
-                [side * 15.0, y + 8.0, 11.2],
-                0.2,
-                WHITE,
-            );
-            // Edges of the frames that show through the plating.
-            shape.block(
-                if side > 0.0 {
-                    [5.0, 21.0]
-                } else {
-                    [-21.0, -5.0]
-                },
-                [y + 15.4, y + 15.7],
-                [8.0, 8.5],
-                RED_DECK,
-            );
-        }
-    }
-    for side in [-1.0, 1.0] {
-        let mut edge = hull.edge(-124.8, 109.8, 0.2);
-        for point in &mut edge {
-            point[0] *= side;
-        }
-        shape.rail(&edge, 1.1, WHITE);
-    }
+    shape.tank_deck([-90.0, 108.0], 8.0, 44.0, 6);
+    shape.deck_rails(&hull, -124.8, 109.8);
     shape.ladder_and_flag(125.0, 8.0, 11.0);
 }
 
@@ -904,7 +495,7 @@ fn sail(shape: &mut Shape, [tack, clew, head]: [Point; 3], depth: f32) {
     }
 }
 
-pub fn tug(shape: &mut Shape) {
+pub fn tug(shape: &mut Shape, own: bool) {
     let hull = Hull {
         length: 32.0,
         beam: 12.0,
@@ -928,12 +519,14 @@ pub fn tug(shape: &mut Shape) {
     shape.centred(8.0, [-3.0, 9.0], [2.6, 5.2], CABIN);
     shape.centred(7.0, [-2.0, 8.4], [5.2, 7.4], WHITE);
     shape.both([3.5, 4.1], [5.2, 6.8], [6.9, 8.1], WHITE);
-    shape.wheelhouse(&Bridge {
-        y: [1.0, 7.0],
-        floor: 7.4,
-        wings: 7.0,
-        width: 5.4,
-    });
+    if !own {
+        shape.wheelhouse(&Bridge {
+            y: [1.0, 7.0],
+            floor: 7.4,
+            wings: 7.0,
+            width: 5.4,
+        });
+    }
     shape.bar([0.0, 2.5, 10.2], [0.0, 2.5, 16.5], 0.3, WHITE);
     shape.bar([-1.6, 2.5, 13.2], [1.6, 2.5, 13.2], 0.14, WHITE);
     for side in [-1.0, 1.0] {

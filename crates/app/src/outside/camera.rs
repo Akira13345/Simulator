@@ -51,6 +51,13 @@ pub fn bridge(model: ShipModel) -> Bridge {
         ShipModel::Container => (-70.0, 46.0),
         ShipModel::Bulk => (-88.0, 31.0),
         ShipModel::Ferry => (47.0, 29.0),
+        ShipModel::Coaster => (-29.0, 17.7),
+        ShipModel::Vlcc => (-123.0, 40.0),
+        ShipModel::Gas => (-107.0, 42.5),
+        ShipModel::Cruise => (122.0, 32.5),
+        ShipModel::CarCarrier => (84.0, 36.5),
+        ShipModel::Tug => (6.0, 9.4),
+        ShipModel::Supply => (24.0, 18.4),
     };
     Bridge { ahead, height }
 }

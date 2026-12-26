@@ -35,9 +35,12 @@ fn status_name(status: NavStatus) -> &'static str {
 /// Type of ship, as the radio messages classify it.
 fn type_name(kind: VesselKind) -> &'static str {
     match kind {
-        VesselKind::Container | VesselKind::Bulk => "CARGO",
-        VesselKind::Tanker => "TANKER",
-        VesselKind::Ferry => "PASSENGER",
+        VesselKind::Container | VesselKind::Bulk | VesselKind::Coaster | VesselKind::CarCarrier => {
+            "CARGO"
+        }
+        VesselKind::Tanker | VesselKind::Vlcc | VesselKind::Gas => "TANKER",
+        VesselKind::Ferry | VesselKind::Cruise => "PASSENGER",
+        VesselKind::Supply => "OFFSHORE",
         VesselKind::Fishing => "FISHING",
         VesselKind::Sailing => "SAILING",
         VesselKind::Tug => "TUG",

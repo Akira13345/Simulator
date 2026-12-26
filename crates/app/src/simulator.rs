@@ -1,7 +1,6 @@
 //! State of the application, shared by its screens.
 
 use eframe::egui::{self, Key, UiBuilder};
-use sim::ship::MAX_RUDDER;
 use sim::{ShipModel, SteeringMode, World};
 
 use radar::Scanner;
@@ -267,8 +266,9 @@ impl Simulator {
             SteeringMode::NonFollowUp { .. } => own.rudder(),
             SteeringMode::Autopilot { .. } => 0.0,
         };
+        let end = own.largest_angle();
         own.steering = SteeringMode::Manual {
-            rudder: (current + change).clamp(-MAX_RUDDER, MAX_RUDDER),
+            rudder: (current + change).clamp(-end, end),
         };
     }
 

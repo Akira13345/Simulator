@@ -4,6 +4,8 @@
 //! of the ship, z up from the water.
 
 mod hull;
+mod merchant;
+mod parts;
 mod shape;
 mod vessels;
 
@@ -40,48 +42,42 @@ pub enum Model {
 }
 
 impl Model {
-    pub const ALL: [Self; 27] = [
-        Self::Vessel(VesselKind::Container),
-        Self::Vessel(VesselKind::Bulk),
-        Self::Vessel(VesselKind::Tanker),
-        Self::Vessel(VesselKind::Ferry),
-        Self::Vessel(VesselKind::Fishing),
-        Self::Vessel(VesselKind::Sailing),
-        Self::Vessel(VesselKind::Tug),
-        Self::Own(ShipModel::Container),
-        Self::Own(ShipModel::Bulk),
-        Self::Own(ShipModel::Ferry),
-        Self::Shape(ShapeKind::Ball),
-        Self::Shape(ShapeKind::Diamond),
-        Self::Shape(ShapeKind::Cylinder),
-        Self::Shape(ShapeKind::ConeUp),
-        Self::Shape(ShapeKind::ConeDown),
-        Self::Mark(MarkKind::ALL[0]),
-        Self::Mark(MarkKind::ALL[1]),
-        Self::Mark(MarkKind::ALL[2]),
-        Self::Mark(MarkKind::ALL[3]),
-        Self::Mark(MarkKind::ALL[4]),
-        Self::Mark(MarkKind::ALL[5]),
-        Self::Mark(MarkKind::ALL[6]),
-        Self::Mark(MarkKind::ALL[7]),
-        Self::Mark(MarkKind::ALL[8]),
-        Self::Mark(MarkKind::ALL[9]),
-        Self::Mark(MarkKind::ALL[10]),
-        Self::Mark(MarkKind::ALL[11]),
-    ];
+    /// Every model, in the order in which the graphics card keeps them.
+    pub fn all() -> impl Iterator<Item = Self> {
+        let shapes = [
+            ShapeKind::Ball,
+            ShapeKind::Diamond,
+            ShapeKind::Cylinder,
+            ShapeKind::ConeUp,
+            ShapeKind::ConeDown,
+        ];
+        VesselKind::ALL
+            .into_iter()
+            .map(Self::Vessel)
+            .chain(ShipModel::ALL.map(Self::Own))
+            .chain(shapes.map(Self::Shape))
+            .chain(MarkKind::ALL.map(Self::Mark))
+    }
 
-    /// Rank in `ALL`.
+    /// Rank in `all`.
     pub fn index(self) -> usize {
-        Self::ALL.iter().position(|&m| m == self).unwrap_or(0)
+        Self::all().position(|m| m == self).unwrap_or(0)
+    }
+
+    /// Type of the vessel, if she is one.
+    pub fn kind(self) -> Option<VesselKind> {
+        match self {
+            Self::Vessel(kind) => Some(kind),
+            Self::Own(model) => Some(model.kind()),
+            Self::Shape(_) | Self::Mark(_) => None,
+        }
     }
 
     /// Triangles of the model, three corners each.
     pub fn build(self) -> Vec<Vertex> {
         let (kind, own) = match self {
             Self::Vessel(kind) => (kind, false),
-            Self::Own(ShipModel::Container) => (VesselKind::Container, true),
-            Self::Own(ShipModel::Bulk) => (VesselKind::Bulk, true),
-            Self::Own(ShipModel::Ferry) => (VesselKind::Ferry, true),
+            Self::Own(model) => (model.kind(), true),
             Self::Shape(kind) => return day_shape(kind),
             Self::Mark(kind) => return mark(kind),
         };
@@ -93,7 +89,13 @@ impl Model {
             VesselKind::Ferry => vessels::ferry(&mut shape, own),
             VesselKind::Fishing => vessels::fishing(&mut shape),
             VesselKind::Sailing => vessels::sailing(&mut shape),
-            VesselKind::Tug => vessels::tug(&mut shape),
+            VesselKind::Tug => vessels::tug(&mut shape, own),
+            VesselKind::Coaster => merchant::coaster(&mut shape, own),
+            VesselKind::Vlcc => merchant::vlcc(&mut shape, own),
+            VesselKind::Gas => merchant::gas(&mut shape, own),
+            VesselKind::Cruise => merchant::cruise(&mut shape, own),
+            VesselKind::CarCarrier => merchant::car_carrier(&mut shape, own),
+            VesselKind::Supply => merchant::supply(&mut shape, own),
         }
         shape.shade_corners();
         shape.0
@@ -282,7 +284,7 @@ mod tests {
 
     #[test]
     fn models_have_the_size_the_radar_uses() {
-        for model in Model::ALL {
+        for model in Model::all() {
             let Model::Vessel(kind) = model else { continue };
             let (length, beam) = kind.dimensions();
             let [stern, bow] = limits(model, 1);
@@ -300,7 +302,7 @@ mod tests {
 
     #[test]
     fn nothing_stands_in_front_of_the_officer() {
-        for own in [ShipModel::Container, ShipModel::Bulk, ShipModel::Ferry] {
+        for own in ShipModel::ALL {
             let bridge = super::super::camera::bridge(own);
             let model = Model::Own(own);
             let hidden = model.build().iter().any(|v| {
@@ -313,7 +315,7 @@ mod tests {
 
     #[test]
     fn lights_are_fixed_to_the_masts() {
-        for model in Model::ALL {
+        for model in Model::all() {
             let Model::Vessel(kind) = model else { continue };
             let rig = kind.rig();
             let corners = model.build();
@@ -328,7 +330,7 @@ mod tests {
 
     #[test]
     fn models_stay_light() {
-        for model in Model::ALL {
+        for model in Model::all() {
             let corners = model.build().len();
             assert!(
                 corners % 3 == 0 && corners < 120_000,

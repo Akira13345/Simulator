@@ -18,8 +18,7 @@ mod tests;
 
 use eframe::egui::{Align2, Color32, Frame, Rect, Ui, pos2, vec2};
 use sim::geo::{KNOT, NM, wrap_tau};
-use sim::ship::MAX_RUDDER;
-use sim::{SteeringMode, World, compass as magnetic};
+use sim::{OwnShip, SteeringMode, World, compass as magnetic};
 
 use crate::format;
 use crate::outside::{Camera, Place, roll};
@@ -516,22 +515,35 @@ fn change_course(steering: &mut SteeringMode, degrees: f64) {
 
 fn rudder(b: &mut Board, world: &mut World) {
     b.plate(area(472.0, 36.0, 1024.0, 186.0));
-    b.caption(pos2(748.0, 47.0), "Rudder");
     let own = &mut world.own;
-    let end = MAX_RUDDER.to_degrees();
+    let has_drives = own.particulars().azimuth.is_some();
+    let end = own.largest_angle().to_degrees();
+    let (caption, help, mark) = if has_drives {
+        (
+            "Azimuth Drives",
+            "Propulseurs orientables, en mode FollowUp : 0° pousse vers l'avant, 90° fait \
+             pivoter, 180° freine",
+            45.0,
+        )
+    } else {
+        ("Rudder", "Barre, en mode FollowUp", 5.0)
+    };
+    b.caption(pos2(748.0, 47.0), caption);
     let ordered = match own.steering {
         SteeringMode::Manual { rudder } => rudder,
         _ => own.rudder(),
     };
     let moved = b.lever(
         "Helm",
-        "Barre, en mode FollowUp",
+        help,
         area(490.0, 54.0, 1006.0, 100.0),
         ordered.to_degrees(),
-        (end, 5.0),
+        (end, mark),
     );
     if let (Some(angle), SteeringMode::Manual { rudder }) = (moved, &mut own.steering) {
-        *rudder = angle.round().to_radians();
+        // Drives have a wide scale, on which round angles are easier.
+        let step = if has_drives { 5.0 } else { 1.0 };
+        *rudder = ((angle / step).round() * step).to_radians();
     }
     let actual = own.rudder().to_degrees();
     b.strip(area(504.0, 101.0, 992.0, 111.0), actual, end);
@@ -552,8 +564,18 @@ fn rudder(b: &mut Board, world: &mut World) {
     }
     b.caption(pos2(748.0, 124.0), "Rate of Turn, °/min");
     let turn = own.rate_of_turn().to_degrees() * 60.0;
-    b.scale(area(576.0, 134.0, 920.0, 158.0), 60.0, 20.0);
-    b.strip(area(590.0, 160.0, 906.0, 170.0), turn, 60.0);
+    let end = turn_scale(own);
+    b.scale(area(576.0, 134.0, 920.0, 158.0), end, end / 3.0);
+    b.strip(area(590.0, 160.0, 906.0, 170.0), turn, end);
+}
+
+/// End of the scales of the rate of turn, in degrees per minute.
+fn turn_scale(own: &OwnShip) -> f64 {
+    let fastest = own.particulars().full_turn_rate().to_degrees() * 60.0;
+    [60.0, 120.0, 300.0]
+        .into_iter()
+        .find(|&end| fastest < 1.6 * end)
+        .unwrap_or(600.0)
 }
 
 fn thruster(b: &mut Board, world: &mut World) {

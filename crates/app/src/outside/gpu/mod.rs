@@ -146,7 +146,7 @@ struct Extent {
 /// All the models one after the other in a single buffer.
 struct Models {
     vertices: wgpu::Buffer,
-    /// In the order of `Model::ALL`.
+    /// In the order of `Model::all`.
     extents: Vec<Extent>,
 }
 
@@ -171,7 +171,7 @@ fn rank(corners: &[Vertex; 3]) -> u8 {
 impl Models {
     fn new(device: &wgpu::Device) -> Self {
         let mut all: Vec<Vertex> = Vec::new();
-        let extents = Model::ALL
+        let extents = Model::all()
             .map(|model| {
                 let corners = model.build();
                 let mut limits = [[f32::MAX; 3], [f32::MIN; 3]];
@@ -195,7 +195,7 @@ impl Models {
                     limits,
                 }
             })
-            .into();
+            .collect();
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("outside models"),
             contents: bytemuck::cast_slice(&all),

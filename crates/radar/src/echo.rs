@@ -99,7 +99,13 @@ fn reflectivity(kind: VesselKind) -> f64 {
         | VesselKind::Bulk
         | VesselKind::Tanker
         | VesselKind::Ferry
-        | VesselKind::Tug => 5.0,
+        | VesselKind::Tug
+        | VesselKind::Coaster
+        | VesselKind::Vlcc
+        | VesselKind::Gas
+        | VesselKind::Cruise
+        | VesselKind::CarCarrier
+        | VesselKind::Supply => 5.0,
         VesselKind::Fishing => 1.0,
         // Plastic hull and cloth sails; most of the echo is the mast.
         VesselKind::Sailing => 0.05,
