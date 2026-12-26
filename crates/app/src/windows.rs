@@ -18,8 +18,8 @@ const PACE: Duration = Duration::from_millis(16);
 const SIZE: Vec2 = vec2(960.0, 720.0);
 
 const SCREENS: [(Screen, &str, &str); 4] = [
-    (Screen::Radar, "Radar", "R"),
     (Screen::Outside, "Vue", "V"),
+    (Screen::Radar, "Radar", "R"),
     (Screen::Conning, "Conduite", "C"),
     (Screen::Instructor, "Instructeur", "I"),
 ];
@@ -38,6 +38,8 @@ pub struct SecondWindow {
     /// Where it was opened. It must not change, or the window would go back
     /// there after the user has moved it.
     place: Option<Rect>,
+    /// Whether it still has to fill its monitor.
+    is_arriving: bool,
 }
 
 fn id() -> ViewportId {
@@ -59,6 +61,19 @@ pub fn free_monitor(frame: &eframe::Frame) -> Option<Rect> {
 }
 
 impl SecondWindow {
+    /// macOS first gives the window the height of the main monitor, whatever
+    /// was asked: it can only grow once it is on its own.
+    fn fill_monitor(&mut self, ui: &Ui) {
+        let Some(place) = self.place.filter(|_| self.is_arriving) else {
+            return;
+        };
+        let size = ui.input(|i| i.viewport().monitor_size);
+        if size.is_some_and(|size| (size - place.size()).length() < 2.0) {
+            self.is_arriving = false;
+            ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(true));
+        }
+    }
+
     fn builder(&self) -> ViewportBuilder {
         let builder = ViewportBuilder::default()
             .with_title("Simulator : deuxième écran")
@@ -73,16 +88,16 @@ impl SecondWindow {
 }
 
 impl Simulator {
-    /// Opens the second window with the radar, or closes it.
+    /// Opens the second window with the outside view, or closes it. The radar
+    /// and the conning display stay side by side on the main monitor.
     pub fn toggle_second_window(&mut self) {
         self.second.screen = match self.second.screen {
             Some(_) => None,
             None => {
-                // The rest stays together on the main monitor.
-                if self.screen == Screen::Radar {
+                if self.screen == Screen::Outside {
                     self.screen = Screen::Bridge;
                 }
-                Some(Screen::Radar)
+                Some(Screen::Outside)
             }
         };
     }
@@ -114,6 +129,7 @@ impl Simulator {
         }
         if !known {
             self.second.place = monitor();
+            self.second.is_arriving = self.second.place.is_some();
         }
         let builder = self.second.builder();
         ctx.show_viewport_immediate(id(), builder, |ui, class| {
@@ -122,6 +138,7 @@ impl Simulator {
                 self.shortcuts(Window::Second, ui);
             }
             self.second_ui(ui);
+            self.second.fill_monitor(ui);
             // The main window usually sets the pace of both, but it gets no
             // picture while something covers it.
             let is_covered = ui.input(|i| {
@@ -196,24 +213,27 @@ mod tests {
     }
 
     #[test]
-    fn radar_and_navigation_go_to_two_windows() {
+    fn the_outside_view_goes_to_the_second_window() {
         let mut h = harness(strait());
-        h.key_press(Key::R);
+        h.key_press(Key::V);
         h.run();
         h.get_by_label("2 écrans").click();
         h.run();
         let sim = h.state();
-        assert_eq!(sim.second.screen, Some(Screen::Radar));
-        assert_eq!(sim.screen, Screen::Bridge, "the radar is not there twice");
-        h.get_by_label("HALF AHEAD");
-        assert!(h.query_by_label("Radar border").is_none());
+        assert_eq!(sim.second.screen, Some(Screen::Outside));
+        assert_eq!(sim.screen, Screen::Bridge, "the view is not there twice");
+        let border = h.get_by_label("Radar border").rect().center().x;
+        let radar = h.get_by_label("ALARMS").rect().center().x;
+        let conning = h.get_by_label("HALF AHEAD").rect().center().x;
+        assert!(radar < border && border < conning);
+        assert!(h.query_by_label("View border").is_none());
         h.get_by_label("Un seul écran").click();
         h.run();
         assert_eq!(h.state().second.screen, None);
-        h.get_by_label("Radar border");
+        h.get_by_label("View border");
         h.key_press(Key::D);
         h.run();
-        assert_eq!(h.state().second.screen, Some(Screen::Radar));
+        assert_eq!(h.state().second.screen, Some(Screen::Outside));
     }
 
     #[test]
@@ -223,17 +243,8 @@ mod tests {
         h.run();
         screenshot(&mut h, "small");
         let left = h.get_by_label("Exercice").rect();
-        let right = h.get_by_label("Son").rect();
+        let right = h.get_by_label("Recommencer").rect();
         assert!(left.right() < right.left(), "{left:?} {right:?}");
-        h.get_by_label("Son").click();
-        h.run();
-        screenshot(&mut h, "volume");
-        h.get_by_label("Couper le son").click();
-        h.run();
-        assert!(h.state().sounds.muted);
-        h.key_press(Key::S);
-        h.run();
-        assert!(!h.state().sounds.muted);
     }
 
     #[test]

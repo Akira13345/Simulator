@@ -23,6 +23,7 @@ mod windows;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use eframe::egui_wgpu::SurfaceConfig;
 use simulator::Simulator;
 
 /// Time between two pictures when the window is hidden.
@@ -57,7 +58,7 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Simulator")
             .with_inner_size([1440.0, 860.0])
@@ -65,6 +66,9 @@ fn main() -> eframe::Result {
             .with_min_inner_size([960.0, 640.0]),
         ..Default::default()
     };
+    // With two monitors, each picture would otherwise wait for one and then for
+    // the other: 38 pictures per second instead of 74.
+    options.wgpu_options.surface = SurfaceConfig::HIGH_THROUGHPUT;
     eframe::run_native(
         "Simulator",
         options,
@@ -78,7 +82,7 @@ fn main() -> eframe::Result {
             Ok(Box::new(App {
                 simulator: Simulator::default(),
                 last: Instant::now(),
-                _sound: sound::start(),
+                _sound: sound::ENABLED.then(sound::start).flatten(),
             }))
         }),
     )

@@ -229,7 +229,7 @@ impl Simulator {
                 self.choose(window, screen, ui.ctx());
             }
         }
-        if pressed(Key::S) {
+        if crate::sound::ENABLED && pressed(Key::S) {
             self.sounds.muted = !self.sounds.muted;
         }
         if pressed(Key::D) {
