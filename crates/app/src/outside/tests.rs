@@ -326,3 +326,47 @@ fn own_signals_are_seen_from_the_bridge() {
         assert!(changed > 30, "{name}: {changed}");
     }
 }
+
+#[test]
+fn the_weather_changes_the_whole_view() {
+    let mut brightest = Vec::new();
+    for (name, clouds, knots, hour, side) in [
+        ("fair", 0.15, 8.0, 14.0, 0.0),
+        ("scattered", 0.5, 16.0, 11.0, 40.0),
+        ("covered", 1.0, 22.0, 13.0, 0.0),
+        ("sunset", 0.35, 10.0, 18.9, -80.0),
+        ("storm", 0.9, 50.0, 14.0, 60.0),
+        ("astern", 0.3, 12.0, 15.0, 165.0),
+    ] {
+        let mut h = outside(|s| {
+            s.restart(ShipModel::Ferry);
+            s.world.showers.clear();
+            s.world.start_time = hour * 3600.0;
+            s.world.environment.clouds = clouds;
+            s.world.environment.wind_speed = knots * KNOT;
+            s.outside.camera.face(f64::to_radians(side));
+            if name == "fair" {
+                s.world.targets = vec![
+                    vessel(VesselKind::Tug, 130.0, 20.0, 70.0),
+                    vessel(VesselKind::Container, 420.0, 60.0, 300.0),
+                ];
+            }
+            if name == "astern" {
+                s.outside.camera.place = super::Place::StarboardWing;
+            }
+        });
+        screenshot(&mut h, &format!("outside_weather_{name}"));
+        brightest.push(brightness(&mut h, 0.3, 0.4));
+    }
+    assert!(brightest[2] < brightest[0], "a covered sky is darker");
+}
+
+#[test]
+fn a_shower_hides_the_ships() {
+    let mut h = outside(|s| {
+        let shower = &mut s.world.showers[0];
+        shower.position = Vec2::new(0.0, 600.0);
+        shower.rate = 30.0;
+    });
+    screenshot(&mut h, "outside_rain");
+}

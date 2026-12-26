@@ -61,7 +61,8 @@ le modifier avant.
 - Clic droit sur la carte : ajouter un navire, au besoin en route de collision
 - Glisser un navire, un point de route ou une averse pour le déplacer
 - Onglet **Navire** : type, état, cap, vitesse, respect des règles de barre, AIS
-- Onglets **Météo** et **Pannes** : utilisables aussi pendant l'exercice
+- Onglets **Météo** (vent, nuages, brume, averses…) et **Pannes** : utilisables aussi
+  pendant l'exercice
 - Tableau du bas : CPA et TCPA vrais, et passage au plus près de chaque navire
 
 Cinq exercices se passent dans le Pas-de-Calais, avec ses côtes, ses bouées et phares

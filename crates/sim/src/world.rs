@@ -44,6 +44,8 @@ pub struct World {
     steps: u64,
     /// Time received but not yet simulated.
     pending: f64,
+    /// Time added by `between_steps`, zero otherwise.
+    glided: f64,
 }
 
 impl World {
@@ -62,6 +64,7 @@ impl World {
             own_track: Vec::new(),
             steps: 0,
             pending: 0.0,
+            glided: 0.0,
         }
     }
 
@@ -75,7 +78,7 @@ impl World {
 
     /// Simulated seconds since the start of the exercise.
     pub fn time(&self) -> f64 {
-        self.steps as f64 * STEP
+        self.steps as f64 * STEP + self.glided
     }
 
     /// Time of day in seconds after midnight UTC.
@@ -111,6 +114,22 @@ impl World {
             self.pending -= STEP;
             steps += 1;
         }
+    }
+
+    /// The same world with everything carried on until this very moment, to
+    /// draw smooth pictures: steps alone would only give ten each second.
+    pub fn between_steps(&self) -> Self {
+        let mut world = self.clone();
+        let ahead = self.pending.clamp(0.0, STEP);
+        world.own.glide(ahead);
+        for target in &mut world.targets {
+            target.glide(ahead);
+        }
+        for shower in &mut world.showers {
+            shower.position += self.environment.wind() * ahead;
+        }
+        world.glided = ahead;
+        world
     }
 
     /// First collision of own ship since the start.
@@ -366,5 +385,21 @@ mod tests {
         play(&mut w, 5.0);
         assert_eq!(w.own.rudder(), 0.0);
         assert_eq!(w.own.rpm(), 0.0);
+    }
+
+    #[test]
+    fn pictures_are_smooth_between_two_steps() {
+        let mut world = world();
+        world.advance(1.05);
+        let shown = world.between_steps();
+        assert!((world.time() - 1.0).abs() < 1e-9);
+        assert!((shown.time() - 1.05).abs() < 1e-9);
+        for (steady, moved) in [
+            (world.own.position(), shown.own.position()),
+            (world.targets[0].position(), shown.targets[0].position()),
+        ] {
+            let gone = (moved - steady).length();
+            assert!((0.2..0.6).contains(&gone), "{gone} m in half a step");
+        }
     }
 }

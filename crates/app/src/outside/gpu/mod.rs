@@ -1,8 +1,9 @@
 //! Drawing of the outside view by the graphics card.
 //!
-//! The sea and the sky, slow to work out but without sharp edges, are drawn in
-//! a small picture. It is enlarged behind the ships, drawn with several samples
-//! per pixel and a depth buffer. The result is then copied to the window.
+//! The sky, then the ships and the sea, with several samples per pixel and a
+//! depth buffer. The result is then copied to the window.
+
+mod nature;
 
 use std::ops::Range;
 
@@ -13,7 +14,8 @@ use wgpu::util::DeviceExt;
 
 use super::coast;
 use super::models::Model;
-use super::waves::WAVES;
+use super::waves::{CASCADES, Sea};
+use nature::Nature;
 
 pub const SHOWERS: usize = 8;
 const SAMPLES: u32 = 4;
@@ -21,12 +23,12 @@ const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Pictures wider than this are drawn smaller, then enlarged.
 const WIDEST: u32 = 2048;
-/// Size of the picture of the sea and the sky, compared with the whole one.
-const BACKDROP: f32 = 0.7;
-/// Six corners for each of the pieces counted in `ships.wgsl`.
-const WAKE_CORNERS: u32 = 6 * 32;
+/// Points of the net that carries the sea, then of a wake, across then along.
+/// Same as in `sea.wgsl`.
+const SEA_NET: [u32; 2] = [320, 288];
+const WAKE_NET: [u32; 2] = [17, 81];
 
-/// Mirrors `Scene` in `scene.wgsl`, which explains each value.
+/// Mirrors `Scene` in `common.wgsl`, which explains each value.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Scene {
@@ -39,9 +41,13 @@ pub struct Scene {
     pub horizon: [f32; 4],
     pub water: [f32; 4],
     pub haze: [f32; 4],
+    pub fan: [f32; 4],
+    pub clouds: [f32; 4],
+    /// Filled in just before the drawing.
     pub drift: [f32; 4],
+    pub cascades: [[f32; 4]; CASCADES],
+    pub groups: [[f32; 4]; 4],
     pub showers: [[f32; 4]; SHOWERS],
-    pub waves: [[f32; 4]; WAVES],
 }
 
 /// Corner of a triangle of a ship.
@@ -62,6 +68,7 @@ pub struct Ship {
     pub up: [f32; 4],
     pub paint: [f32; 4],
     pub wake: [f32; 4],
+    pub pace: [f32; 4],
 }
 
 /// Mirrors `Lamp` in `ships.wgsl`, which explains each value.
@@ -117,19 +124,46 @@ struct Canvas {
     depth: wgpu::TextureView,
     picture: wgpu::TextureView,
     copy: wgpu::BindGroup,
-    backdrop: wgpu::TextureView,
-    backdrop_copy: wgpu::BindGroup,
+}
+
+/// Triangles between the points of a net.
+struct Net {
+    corners: wgpu::Buffer,
+    count: u32,
+}
+
+impl Net {
+    fn new(device: &wgpu::Device, [across, along]: [u32; 2]) -> Self {
+        let mut corners = Vec::new();
+        for row in 0..along - 1 {
+            for column in 0..across - 1 {
+                let first = row * across + column;
+                let next = first + across;
+                corners.extend([first, first + 1, next, next, first + 1, next + 1]);
+            }
+        }
+        Self {
+            count: corners.len() as u32,
+            corners: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("outside net"),
+                contents: bytemuck::cast_slice(&corners),
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+        }
+    }
 }
 
 struct Renderer {
     scene: wgpu::Buffer,
-    background: wgpu::RenderPipeline,
-    background_bindings: wgpu::BindGroup,
-    /// Puts the sea and the sky behind the ships.
-    enlarge: wgpu::RenderPipeline,
+    nature: Nature,
+    /// The scene and all that comes with it, for both pictures of the sky.
+    bindings: [wgpu::BindGroup; 2],
+    sky: wgpu::RenderPipeline,
+    sea: wgpu::RenderPipeline,
+    sea_net: Net,
     ships: wgpu::RenderPipeline,
     wakes: wgpu::RenderPipeline,
-    ship_bindings: wgpu::BindGroup,
+    wake_net: Net,
     models: Models,
     /// The land last drawn, and its number of corners.
     land: Option<(AreaKind, wgpu::Buffer, u32)>,
@@ -137,6 +171,7 @@ struct Renderer {
     solids: wgpu::Buffer,
     lights: wgpu::RenderPipeline,
     lamps: wgpu::Buffer,
+    rain: wgpu::RenderPipeline,
     copy: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     canvas: Option<Canvas>,
@@ -145,89 +180,38 @@ struct Renderer {
 /// Prepares the shaders. Must run once before the view is drawn.
 pub fn install(state: &RenderState) {
     let device = &state.device;
-    let shader = device.create_shader_module(wgpu::include_wgsl!("scene.wgsl"));
+    let source = concat!(
+        include_str!("../shaders/common.wgsl"),
+        include_str!("../shaders/air.wgsl"),
+        include_str!("../shaders/sea.wgsl"),
+        include_str!("../shaders/ships.wgsl")
+    );
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("outside"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
     let scene = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("outside scene"),
         size: size_of::<Scene>() as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let full_screen = |label, fragment, format, samples, depth| {
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("background_vertex"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(fragment),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState::from(format))],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: depth,
-            multisample: wgpu::MultisampleState {
-                count: samples,
-                ..Default::default()
-            },
-            multiview_mask: None,
-            cache: None,
+    let nature = Nature::new(device, &state.queue);
+    let layout = scene_layout(device);
+    let bindings = nature.resources().map(|resources| {
+        let all = std::iter::once(scene.as_entire_binding()).chain(resources);
+        let entries: Vec<_> = (0..)
+            .zip(all)
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("outside"),
+            layout: &layout,
+            entries: &entries,
         })
-    };
-    let behind_everything = wgpu::DepthStencilState {
-        format: DEPTH,
-        depth_write_enabled: Some(false),
-        depth_compare: Some(wgpu::CompareFunction::Always),
-        stencil: Default::default(),
-        bias: Default::default(),
-    };
-    let background = full_screen("outside background", "background_fragment", COLOUR, 1, None);
-    let enlarge = full_screen(
-        "outside enlarge",
-        "copy_fragment",
-        COLOUR,
-        SAMPLES,
-        Some(behind_everything),
-    );
-    let copy = full_screen(
-        "outside copy",
-        "copy_fragment",
-        state.target_format,
-        1,
-        None,
-    );
-    let background_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("outside background"),
-        layout: &background.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: scene.as_entire_binding(),
-        }],
-    });
-    let source = concat!(include_str!("scene.wgsl"), include_str!("ships.wgsl"));
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("outside ships"),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("outside ships"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("outside ships"),
+        label: Some("outside"),
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
@@ -240,12 +224,24 @@ pub fn install(state: &RenderState) {
         array_stride: size_of::<Ship>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &wgpu::vertex_attr_array![
-            3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+            3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
+            6 => Float32x4, 7 => Float32x4, 8 => Float32x4
         ],
     };
-    let in_depth = |label, [vertex, fragment]: [&str; 2], buffers: &[_], blend, solid| {
+    let per_lamp = wgpu::VertexBufferLayout {
+        array_stride: size_of::<Lamp>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+    };
+    let pipeline = |[vertex, fragment]: [&str; 2], buffers: &[_], blend, depth| {
+        let (depth_write, depth_compare) = match depth {
+            // The depth buffer holds the inverse of the distance.
+            Depth::Solid => (true, wgpu::CompareFunction::Greater),
+            Depth::Hidden => (false, wgpu::CompareFunction::Greater),
+            Depth::Ignored => (false, wgpu::CompareFunction::Always),
+        };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
+            label: Some(fragment),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -266,9 +262,8 @@ pub fn install(state: &RenderState) {
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH,
-                depth_write_enabled: Some(solid),
-                // The depth buffer holds the inverse of the distance.
-                depth_compare: Some(wgpu::CompareFunction::Greater),
+                depth_write_enabled: Some(depth_write),
+                depth_compare: Some(depth_compare),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
@@ -280,40 +275,55 @@ pub fn install(state: &RenderState) {
             cache: None,
         })
     };
-    let ships = in_depth(
-        "outside ships",
+    let see_through = Some(wgpu::BlendState::ALPHA_BLENDING);
+    let glowing = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+    let sky = pipeline(["full_vertex", "sky_fragment"], &[], None, Depth::Ignored);
+    let sea = pipeline(["sea_vertex", "sea_fragment"], &[], None, Depth::Solid);
+    let ships = pipeline(
         ["ship_vertex", "ship_fragment"],
         &[Some(per_vertex), Some(per_ship.clone())],
         None,
-        true,
+        Depth::Solid,
     );
-    let wakes = in_depth(
-        "outside wakes",
-        ["wake_vertex", "wake_fragment"],
+    let wakes = pipeline(
+        ["wake_vertex", "sea_fragment"],
         &[Some(per_ship)],
-        Some(wgpu::BlendState::ALPHA_BLENDING),
-        false,
+        None,
+        Depth::Solid,
     );
-    let ship_bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("outside ships"),
-        layout: &layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: scene.as_entire_binding(),
-        }],
-    });
-    let per_lamp = wgpu::VertexBufferLayout {
-        array_stride: size_of::<Lamp>() as u64,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
-    };
-    let lights = in_depth(
-        "outside lights",
+    let lights = pipeline(
         ["lamp_vertex", "lamp_fragment"],
         &[Some(per_lamp)],
-        Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-        false,
+        glowing,
+        Depth::Hidden,
     );
+    let rain = pipeline(
+        ["full_vertex", "rain_fragment"],
+        &[],
+        see_through,
+        Depth::Ignored,
+    );
+    let copy = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("outside copy"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("full_vertex"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("copy_fragment"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState::from(state.target_format))],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
     let solids = list_buffer::<Ship>(device, 64);
     let lamps = list_buffer::<Lamp>(device, 256);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -324,21 +334,72 @@ pub fn install(state: &RenderState) {
     });
     state.renderer.write().callback_resources.insert(Renderer {
         scene,
-        background,
-        background_bindings,
-        enlarge,
+        nature,
+        bindings,
+        sky,
+        sea,
+        sea_net: Net::new(device, SEA_NET),
         ships,
         wakes,
-        ship_bindings,
+        wake_net: Net::new(device, WAKE_NET),
         models: Models::new(device),
         land: None,
         solids,
         lights,
         lamps,
+        rain,
         copy,
         sampler,
         canvas: None,
     });
+}
+
+/// How something uses the depth buffer.
+#[derive(Clone, Copy)]
+enum Depth {
+    /// Hides what is behind.
+    Solid,
+    /// Is hidden, but hides nothing.
+    Hidden,
+    Ignored,
+}
+
+/// The scene, then the resources given by `Nature`, in the same order.
+fn scene_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    use wgpu::TextureViewDimension::{D2, D2Array, D3};
+    let texture = |dimension| wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: dimension,
+        multisampled: false,
+    };
+    let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    let kinds = [
+        wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        texture(D2),
+        texture(D3),
+        sampler,
+        texture(D2Array),
+        texture(D2Array),
+        texture(D2),
+        sampler,
+    ];
+    let entries: Vec<_> = (0..)
+        .zip(kinds)
+        .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty,
+            count: None,
+        })
+        .collect();
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("outside"),
+        entries: &entries,
+    })
 }
 
 /// Buffer with room for a number of elements.
@@ -391,11 +452,11 @@ impl Renderer {
                 layout: &pipeline.get_bind_group_layout(0),
                 entries: &[
                     wgpu::BindGroupEntry {
-                        binding: 1,
+                        binding: 8,
                         resource: wgpu::BindingResource::TextureView(picture),
                     },
                     wgpu::BindGroupEntry {
-                        binding: 2,
+                        binding: 9,
                         resource: wgpu::BindingResource::Sampler(&self.sampler),
                     },
                 ],
@@ -403,17 +464,13 @@ impl Renderer {
         };
         let none = wgpu::TextureUsages::empty();
         let read = wgpu::TextureUsages::TEXTURE_BINDING;
-        let small = size.map(|side| (side as f32 * BACKDROP).ceil() as u32);
         let picture = texture("outside picture", size, COLOUR, 1, read);
-        let backdrop = texture("outside backdrop", small, COLOUR, 1, read);
         Canvas {
             size,
             samples: texture("outside samples", size, COLOUR, SAMPLES, none),
             depth: texture("outside depth", size, DEPTH, SAMPLES, none),
             copy: copy(&self.copy, &picture),
             picture,
-            backdrop_copy: copy(&self.enlarge, &backdrop),
-            backdrop,
         }
     }
 }
@@ -426,14 +483,20 @@ pub fn picture_size(rect: Rect, pixels_per_point: f32) -> [u32; 2] {
 }
 
 /// Shape that draws the view.
-pub fn view(rect: Rect, scene: Scene, fleet: Fleet) -> egui::Shape {
-    let callback = View { rect, scene, fleet };
+pub fn view(rect: Rect, scene: Scene, sea: Sea, fleet: Fleet) -> egui::Shape {
+    let callback = View {
+        rect,
+        scene,
+        sea,
+        fleet,
+    };
     egui::Shape::Callback(egui_wgpu::Callback::new_paint_callback(rect, callback))
 }
 
 struct View {
     rect: Rect,
     scene: Scene,
+    sea: Sea,
     fleet: Fleet,
 }
 
@@ -470,29 +533,17 @@ impl CallbackTrait for View {
         }
         write_list(device, queue, &mut renderer.solids, &solids);
         write_list(device, queue, &mut renderer.lamps, &fleet.lamps);
+        let (shown, [east, north]) =
+            renderer
+                .nature
+                .prepare(queue, encoder, &self.scene, &self.sea.waves);
+        let mut scene = self.scene;
+        scene.drift[..2].copy_from_slice(&[east, north]);
+        queue.write_buffer(&renderer.scene, 0, bytemuck::bytes_of(&scene));
+
         let Some(canvas) = &renderer.canvas else {
             return Vec::new();
         };
-        queue.write_buffer(&renderer.scene, 0, bytemuck::bytes_of(&self.scene));
-
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("outside backdrop"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &canvas.backdrop,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&renderer.background);
-        pass.set_bind_group(0, &renderer.background_bindings, &[]);
-        pass.draw(0..3, 0..1);
-        drop(pass);
-
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("outside"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -515,10 +566,9 @@ impl CallbackTrait for View {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(&renderer.enlarge);
-        pass.set_bind_group(0, &canvas.backdrop_copy, &[]);
+        pass.set_bind_group(0, &renderer.bindings[shown], &[]);
+        pass.set_pipeline(&renderer.sky);
         pass.draw(0..3, 0..1);
-        pass.set_bind_group(0, &renderer.ship_bindings, &[]);
         pass.set_pipeline(&renderer.ships);
         pass.set_vertex_buffer(0, renderer.models.vertices.slice(..));
         pass.set_vertex_buffer(1, renderer.solids.slice(..));
@@ -531,13 +581,29 @@ impl CallbackTrait for View {
             pass.set_vertex_buffer(0, corners.slice(..));
             pass.draw(0..*count, place..place + 1);
         }
+        // The nearest water first: it hides what is behind.
         pass.set_pipeline(&renderer.wakes);
         pass.set_vertex_buffer(0, renderer.solids.slice(..));
-        pass.draw(0..WAKE_CORNERS, 0..fleet.vessels as u32);
+        let net = &renderer.wake_net;
+        pass.set_index_buffer(net.corners.slice(..), wgpu::IndexFormat::Uint32);
+        for place in (0..)
+            .zip(&solids[..fleet.vessels])
+            .filter(|(_, s)| s.wake[2] > 0.05)
+        {
+            pass.draw_indexed(0..net.count, 0, place.0..place.0 + 1);
+        }
+        pass.set_pipeline(&renderer.sea);
+        let net = &renderer.sea_net;
+        pass.set_index_buffer(net.corners.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..net.count, 0, 0..1);
         if !fleet.lamps.is_empty() {
             pass.set_pipeline(&renderer.lights);
             pass.set_vertex_buffer(0, renderer.lamps.slice(..));
             pass.draw(0..6, 0..fleet.lamps.len() as u32);
+        }
+        if self.scene.horizon[3] > 0.0 {
+            pass.set_pipeline(&renderer.rain);
+            pass.draw(0..3, 0..1);
         }
         drop(pass);
         Vec::new()

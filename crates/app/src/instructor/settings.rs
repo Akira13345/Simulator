@@ -52,6 +52,7 @@ pub fn weather(world: &mut World, ui: &mut Ui) {
     if ui.add(visibility).changed() {
         env.visibility = miles * NM;
     }
+    slider(ui, &mut env.clouds, 0.01, 100.0, (" %", "Nuages"));
     slider(ui, &mut env.wind_speed, KNOT, 55.0, (" nd", "Vent"));
     direction(ui, &mut env.wind_from, "Vent venant du");
     slider(ui, &mut env.current_drift, KNOT, 6.0, (" nd", "Courant"));

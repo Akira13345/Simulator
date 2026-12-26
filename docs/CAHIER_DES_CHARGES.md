@@ -69,7 +69,11 @@ Une seule application, une touche par écran, et un mode écran partagé.
 
 ## 5. Vue extérieure (Élève p. 30-32)
 
-- Houle selon l'état de la mer, ciel selon l'heure, brume et pluie
+- Mer en relief tirée du spectre de Pierson-Moskowitz : vagues, moutons et traînées
+  d'écume selon le vent, sillages
+- Ciel selon l'heure ; nuages en volume, réglables, qui se reflètent dans l'eau et
+  l'assombrissent
+- Brume ; averses en rideaux sous leur nuage, pluie visible quand on est dessous
 - Rotation du regard, jumelles, points de vue passerelle et ailerons
 - Navires en volumes simples : la silhouette doit suffire à reconnaître le type
 - Bouées et côtes simplifiées
@@ -106,7 +110,7 @@ avec couleurs, voyants et rythmes de feux. Phares, bateaux-feux et balises radar
 
 - Carte de la zone : placer son navire et les cibles ; côtes, bouées et voies de circulation
 - Cible : type, cap, vitesse, route par points
-- Météo : vent, courant, mer, visibilité, pluie, heure
+- Météo : vent, courant, mer, visibilité, nuages, pluie, heure
 - Lancer, pause, accélérer, modifier une cible pendant l'exercice
 - Pannes : machine, barre, AIS ; radar : pas de signal, panne ARPA, interférences, bruit
 - Chaque cible respecte les règles de barre, ou garde sa route quoi qu'il arrive
