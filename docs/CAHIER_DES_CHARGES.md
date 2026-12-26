@@ -75,7 +75,10 @@ Une seule application, une touche par écran, et un mode écran partagé.
   l'assombrissent
 - Brume ; averses en rideaux sous leur nuage, pluie visible quand on est dessous
 - Rotation du regard, jumelles, points de vue passerelle et ailerons
-- Navires en volumes simples : la silhouette doit suffire à reconnaître le type
+- Navires produits par le code, reconnaissables à leur silhouette : conteneurs un par un,
+  panneaux de cale, grues, tuyautages, embarcations, garde-corps
+- Ombres portées à bord et sur l'eau, reflets des coques, cabines éclairées la nuit
+- Détails et ombres réservés aux navires proches, pour rester fluide
 - Bouées et côtes simplifiées
 - Référence visuelle : les planches du RIPAM, réalisées avec le simulateur Transas
 

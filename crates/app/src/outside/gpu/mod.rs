@@ -4,6 +4,7 @@
 //! depth buffer. The result is then copied to the window.
 
 mod nature;
+mod shadows;
 
 use std::ops::Range;
 
@@ -13,9 +14,10 @@ use sim::{Area, AreaKind};
 use wgpu::util::DeviceExt;
 
 use super::coast;
-use super::models::Model;
+use super::models::{Material, Model};
 use super::waves::{CASCADES, Sea};
 use nature::Nature;
+use shadows::Shadows;
 
 pub const SHOWERS: usize = 8;
 const SAMPLES: u32 = 4;
@@ -50,6 +52,26 @@ pub struct Scene {
     pub showers: [[f32; 4]; SHOWERS],
 }
 
+impl Scene {
+    /// Size of a pixel on a ship at her nearest, in metres, or nothing when she
+    /// is out of the view.
+    fn pixel_on(&self, ship: &Ship, extent: &Extent) -> Option<f32> {
+        let size = |v: [f32; 4]| v[..3].iter().map(|v| v * v).sum::<f32>().sqrt();
+        let scale = size(ship.up).max(size(ship.right));
+        let farthest = [0, 1, 2].map(|i| extent.limits[0][i].abs().max(extent.limits[1][i].abs()));
+        let radius = farthest.iter().map(|v| v * v).sum::<f32>().sqrt() * scale;
+        let place = [ship.right[3], ship.ahead[3], ship.up[3]];
+        let along = |axis: [f32; 4]| (0..3).map(|i| axis[i] * place[i]).sum::<f32>();
+        let ahead = along(self.forward);
+        let margin = radius * (1.0 + self.right[3] * self.right[3]).sqrt();
+        if ahead < -radius || along(self.right).abs() - ahead * self.right[3] > margin {
+            return None;
+        }
+        let away = place.iter().map(|v| v * v).sum::<f32>().sqrt();
+        Some((away - radius).max(1.0) * self.haze[1])
+    }
+}
+
 /// Corner of a triangle of a ship.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -57,6 +79,23 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub colour: [u8; 4],
+    /// Material, part of the sky in sight, then size of the face.
+    pub details: [u8; 4],
+    /// Place on the face, in metres.
+    pub place: [f32; 2],
+}
+
+impl Vertex {
+    /// Corner of the land.
+    pub fn ground(position: [f32; 3], normal: [f32; 3], colour: [u8; 4]) -> Self {
+        Self {
+            position,
+            normal,
+            colour,
+            details: [Material::Ground as u8, 255, 0, 0],
+            place: [0.0; 2],
+        }
+    }
 }
 
 /// Mirrors `Ship` in `ships.wgsl`, which explains each value.
@@ -91,29 +130,78 @@ pub struct Fleet {
     pub land: Option<(&'static Area, Ship)>,
 }
 
+/// Triangles thinner than this only show on ships that are close, in metres.
+const THIN: f32 = 0.6;
+
+/// Corners of a model in the buffer, and the space it fills.
+struct Extent {
+    /// What makes the outline.
+    outline: Range<u32>,
+    /// The outline, then the small parts.
+    whole: Range<u32>,
+    rails: Range<u32>,
+    limits: [[f32; 3]; 2],
+}
+
 /// All the models one after the other in a single buffer.
 struct Models {
     vertices: wgpu::Buffer,
-    /// Corners of each model, in the order of `Model::ALL`.
-    ranges: Vec<Range<u32>>,
+    /// In the order of `Model::ALL`.
+    extents: Vec<Extent>,
+}
+
+/// 0 for the outline, 1 for small parts, 2 for the rails.
+fn rank(corners: &[Vertex; 3]) -> u8 {
+    if corners[0].details[0] == Material::Rail as u8 {
+        return 2;
+    }
+    let [a, b, c] = corners.map(|v| v.position);
+    let side = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| b[i] - a[i]);
+    let size = |v: [f32; 3]| v.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let (u, v) = (side(a, b), side(a, c));
+    let twice_area = size([
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ]);
+    let longest = size(u).max(size(v)).max(size(side(b, c)));
+    u8::from(twice_area < THIN * longest)
 }
 
 impl Models {
     fn new(device: &wgpu::Device) -> Self {
-        let mut all = Vec::new();
-        let ranges = Model::ALL
+        let mut all: Vec<Vertex> = Vec::new();
+        let extents = Model::ALL
             .map(|model| {
+                let corners = model.build();
+                let mut limits = [[f32::MAX; 3], [f32::MIN; 3]];
+                for vertex in &corners {
+                    for (axis, &v) in vertex.position.iter().enumerate() {
+                        limits[0][axis] = limits[0][axis].min(v);
+                        limits[1][axis] = limits[1][axis].max(v);
+                    }
+                }
+                let mut triangles = corners.as_chunks::<3>().0.to_vec();
+                triangles.sort_by_key(rank);
                 let start = all.len() as u32;
-                all.extend(model.build());
-                start..all.len() as u32
+                let until =
+                    |last: u8| start + 3 * triangles.partition_point(|t| rank(t) <= last) as u32;
+                let ends = [until(0), until(1), until(2)];
+                all.extend(triangles.as_flattened());
+                Extent {
+                    outline: start..ends[0],
+                    whole: start..ends[1],
+                    rails: ends[1]..ends[2],
+                    limits,
+                }
             })
-            .to_vec();
+            .into();
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("outside models"),
             contents: bytemuck::cast_slice(&all),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        Self { vertices, ranges }
+        Self { vertices, extents }
     }
 }
 
@@ -162,6 +250,8 @@ struct Renderer {
     sea: wgpu::RenderPipeline,
     sea_net: Net,
     ships: wgpu::RenderPipeline,
+    rails: wgpu::RenderPipeline,
+    shadows: Shadows,
     wakes: wgpu::RenderPipeline,
     wake_net: Net,
     models: Models,
@@ -182,6 +272,7 @@ pub fn install(state: &RenderState) {
     let device = &state.device;
     let source = concat!(
         include_str!("../shaders/common.wgsl"),
+        include_str!("../shaders/shade.wgsl"),
         include_str!("../shaders/air.wgsl"),
         include_str!("../shaders/sea.wgsl"),
         include_str!("../shaders/ships.wgsl")
@@ -197,10 +288,14 @@ pub fn install(state: &RenderState) {
         mapped_at_creation: false,
     });
     let nature = Nature::new(device, &state.queue);
+    let shadows = Shadows::new(device, &shader);
     let layout = scene_layout(device);
     let bindings = nature.resources().map(|resources| {
-        let all = std::iter::once(scene.as_entire_binding()).chain(resources);
-        let entries: Vec<_> = (0..)
+        let all = std::iter::once(scene.as_entire_binding())
+            .chain(resources)
+            .chain(shadows.resources());
+        let entries: Vec<_> = BINDINGS
+            .into_iter()
             .zip(all)
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
             .collect();
@@ -218,7 +313,9 @@ pub fn install(state: &RenderState) {
     let per_vertex = wgpu::VertexBufferLayout {
         array_stride: size_of::<Vertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4],
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4, 9 => Uint8x4, 10 => Float32x2
+        ],
     };
     let per_ship = wgpu::VertexBufferLayout {
         array_stride: size_of::<Ship>() as u64,
@@ -256,7 +353,7 @@ pub fn install(state: &RenderState) {
                 targets: &[Some(wgpu::ColorTargetState {
                     format: COLOUR,
                     blend,
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask: wgpu::ColorWrites::COLOR,
                 })],
             }),
             primitive: wgpu::PrimitiveState::default(),
@@ -269,6 +366,7 @@ pub fn install(state: &RenderState) {
             }),
             multisample: wgpu::MultisampleState {
                 count: SAMPLES,
+                alpha_to_coverage_enabled: fragment == "rail_fragment",
                 ..Default::default()
             },
             multiview_mask: None,
@@ -281,6 +379,12 @@ pub fn install(state: &RenderState) {
     let sea = pipeline(["sea_vertex", "sea_fragment"], &[], None, Depth::Solid);
     let ships = pipeline(
         ["ship_vertex", "ship_fragment"],
+        &[Some(per_vertex.clone()), Some(per_ship.clone())],
+        None,
+        Depth::Solid,
+    );
+    let rails = pipeline(
+        ["ship_vertex", "rail_fragment"],
         &[Some(per_vertex), Some(per_ship.clone())],
         None,
         Depth::Solid,
@@ -340,6 +444,8 @@ pub fn install(state: &RenderState) {
         sea,
         sea_net: Net::new(device, SEA_NET),
         ships,
+        rails,
+        shadows,
         wakes,
         wake_net: Net::new(device, WAKE_NET),
         models: Models::new(device),
@@ -364,7 +470,11 @@ enum Depth {
     Ignored,
 }
 
-/// The scene, then the resources given by `Nature`, in the same order.
+/// Numbers of the bindings in `common.wgsl`, `air.wgsl` and `shade.wgsl`.
+const BINDINGS: [u32; 11] = [0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
+
+/// The scene, then the resources given by `Nature` and by `Shadows`, in the
+/// same order.
 fn scene_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     use wgpu::TextureViewDimension::{D2, D2Array, D3};
     let texture = |dimension| wgpu::BindingType::Texture {
@@ -373,12 +483,13 @@ fn scene_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         multisampled: false,
     };
     let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    let uniform = wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
     let kinds = [
-        wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
+        uniform,
         texture(D2),
         texture(D3),
         sampler,
@@ -386,8 +497,16 @@ fn scene_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         texture(D2Array),
         texture(D2),
         sampler,
+        uniform,
+        wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Depth,
+            view_dimension: D2Array,
+            multisampled: false,
+        },
+        wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
     ];
-    let entries: Vec<_> = (0..)
+    let entries: Vec<_> = BINDINGS
+        .into_iter()
         .zip(kinds)
         .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
             binding,
@@ -519,7 +638,15 @@ impl CallbackTrait for View {
         let fleet = &self.fleet;
         // The land comes last, after the ships.
         let ships = fleet.solids.iter().map(|(_, ship)| *ship);
-        let solids: Vec<Ship> = ships.chain(fleet.land.map(|(_, ship)| ship)).collect();
+        let mut solids: Vec<Ship> = ships.chain(fleet.land.map(|(_, ship)| ship)).collect();
+        renderer.shadows.prepare(
+            queue,
+            encoder,
+            &self.scene,
+            fleet,
+            &renderer.models,
+            &mut solids,
+        );
         if let Some((area, _)) = fleet.land
             && renderer.land.as_ref().is_none_or(|l| l.0 != area.kind)
         {
@@ -572,14 +699,33 @@ impl CallbackTrait for View {
         pass.set_pipeline(&renderer.ships);
         pass.set_vertex_buffer(0, renderer.models.vertices.slice(..));
         pass.set_vertex_buffer(1, renderer.solids.slice(..));
-        for (place, (model, _)) in (0..).zip(&fleet.solids) {
-            let corners = renderer.models.ranges[model.index()].clone();
-            pass.draw(corners, place..place + 1);
+        let mut railed = Vec::new();
+        for (place, (model, ship)) in (0..).zip(&fleet.solids) {
+            let extent = &renderer.models.extents[model.index()];
+            let Some(pixel) = self.scene.pixel_on(ship, extent) else {
+                continue;
+            };
+            let corners = if pixel < THIN {
+                &extent.whole
+            } else {
+                &extent.outline
+            };
+            pass.draw(corners.clone(), place..place + 1);
+            if pixel < THIN / 2.0 && !extent.rails.is_empty() {
+                railed.push((extent.rails.clone(), place));
+            }
         }
         if let (Some(_), Some((_, corners, count))) = (fleet.land, &renderer.land) {
             let place = fleet.solids.len() as u32;
             pass.set_vertex_buffer(0, corners.slice(..));
             pass.draw(0..*count, place..place + 1);
+        }
+        if !railed.is_empty() {
+            pass.set_pipeline(&renderer.rails);
+            pass.set_vertex_buffer(0, renderer.models.vertices.slice(..));
+            for (corners, place) in railed {
+                pass.draw(corners, place..place + 1);
+            }
         }
         // The nearest water first: it hides what is behind.
         pass.set_pipeline(&renderer.wakes);
