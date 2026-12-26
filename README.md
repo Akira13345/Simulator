@@ -17,7 +17,7 @@ cargo run --release
 | Touche | Action |
 |---|---|
 | B | Passerelle : vue extérieure, radar et conduite ensemble |
-| V, C, R | Vue extérieure, écran de conduite ou radar en grand |
+| V, C, R, E | Vue extérieure, écran de conduite, radar ou ECDIS en grand |
 | I | Instructeur : exercices, carte, météo et pannes |
 | D | Deux écrans : ouvre ou ferme la deuxième fenêtre |
 | J | Jumelles, dans la vue extérieure |
@@ -26,7 +26,7 @@ cargo run --release
 | X | Barre à zéro |
 | A | Pilote automatique sur le cap actuel |
 | Espace | Pause |
-| Molette | Échelle de la vue de dessus, grossissement des jumelles |
+| Molette | Échelle de la vue de dessus et de l'ECDIS, grossissement des jumelles |
 
 Les séparations de la passerelle se déplacent à la souris.
 
@@ -72,10 +72,19 @@ l'autre écran s'il y en a un ; la première garde le radar à gauche et la cond
 droite. La barre du bas de chaque fenêtre permet de changer ce qu'elle montre. Les
 touches fonctionnent dans les deux fenêtres.
 
+### ECDIS
+
+Une petite carte électronique (touche E) montre la côte, les bouées, les voies, la route
+à suivre et les navires reçus par l'AIS, en rouge s'ils vont passer à moins d'un
+demi-mille dans les douze minutes. Cliquer sur un navire donne sa route, sa vitesse, son
+CPA et son TCPA. La colonne de droite donne le prochain point, la distance restante,
+l'écart de route (XTE) et l'heure d'arrivée. Elle ne connaît pas les profondeurs et ne
+montre pas les navires sans AIS : pour eux, il y a le radar et la veille.
+
 ### Exercices
 
-L'écran **Instructeur** (touche I) propose dix-sept exercices prêts, dont
-quinze d'anticollision, et un exercice surprise tiré au hasard. **Commencer** lance
+L'écran **Instructeur** (touche I) propose dix-huit exercices prêts, dont
+seize d'anticollision, et un exercice surprise tiré au hasard. **Commencer** lance
 l'exercice sur la passerelle, radar en marche ; **Préparer** le charge en pause pour
 le modifier avant.
 
@@ -86,9 +95,15 @@ le modifier avant.
   pendant l'exercice
 - Tableau du bas : CPA et TCPA vrais, et passage au plus près de chaque navire
 
-Cinq exercices se passent dans le Pas-de-Calais, avec ses côtes, ses bouées et phares
+Six exercices se passent dans le Pas-de-Calais, avec ses côtes, ses bouées et phares
 (système IALA, région A), son dispositif de séparation et un trafic imaginaire qui suit
 les voies. Le simulateur ne connaît pas les profondeurs : seule la côte arrête le navire.
+
+**Traversée : de Calais à Douvres** fait passer d'un point A à un point B, sur 17 milles,
+au milieu d'une centaine de navires. L'ECDIS s'affiche alors à côté de la vue extérieure.
+Avant de commencer, on choisit la conduite des autres : ils **respectent le RIPAM**, ou
+ils **ne le respectent pas** et ne s'écartent jamais de vous. L'arrivée affiche la durée
+et le passage le plus serré.
 
 Le bouton **Exercice**, en bas de l'écran, affiche la consigne, le bilan et le corrigé.
 Les exercices enregistrés sont des fichiers texte, dans

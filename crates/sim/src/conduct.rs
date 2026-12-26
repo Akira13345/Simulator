@@ -14,12 +14,18 @@ pub enum Conduct {
     Passive,
     /// Gives way, or stands on, as the rules ask.
     Rules,
+    /// Never gets out of the way of own ship, but avoids the others.
+    Careless,
 }
 
 /// Passing closer than this is a risk of collision.
 const RISK: f64 = 0.5 * NM;
 /// Passing distance a manoeuvre aims for.
 const CLEAR: f64 = 1.0 * NM;
+/// Passing distance accepted among many ships, rather than turning back.
+const TIGHT: f64 = 0.65 * NM;
+/// Widest turn, in tens of degrees, made without giving up some distance.
+const MODERATE: i32 = 6;
 /// A give-way vessel acts once the other is this close, in time and distance.
 const ACT_TIME: f64 = 9.0 * 60.0;
 const ACT_RANGE: f64 = 4.5 * NM;
@@ -105,7 +111,11 @@ pub(crate) fn avoid(
     };
 
     let mut best = (0.0, planned);
+    let mut tight = None;
     for tens in TURNS {
+        if tens > MODERATE && tight.is_some() {
+            return tight;
+        }
         let turn = f64::from(tens * 10).to_radians();
         // Going back past the stern of a slower ship is no better than this.
         let port = (either_side && tens <= 6).then_some(planned - turn);
@@ -113,6 +123,9 @@ pub(crate) fn avoid(
             let miss = miss(heading);
             if miss >= CLEAR {
                 return Some(heading);
+            }
+            if miss >= TIGHT && tight.is_none() {
+                tight = Some(heading);
             }
             if miss > best.0 {
                 best = (miss, heading);

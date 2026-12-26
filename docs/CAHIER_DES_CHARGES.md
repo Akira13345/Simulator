@@ -1,7 +1,7 @@
 # Simulateur de navigation – cahier des charges V1
 
 Simulateur personnel inspiré du Navi-Trainer 5000, en version allégée.
-Priorité : **radar/ARPA et anticollision**. L'ECDIS viendra plus tard.
+Priorité : **radar/ARPA et anticollision**.
 
 Références citées, non fournies dans ce dépôt (documents protégés) :
 - « Élève » : manuel *Navigational Bridge* 5.35
@@ -23,14 +23,15 @@ Références citées, non fournies dans ce dépôt (documents protégés) :
 | Modèles 3D | Tous générés par code, volontairement très simples |
 | Dépôt | GitHub public, issues et PR, vérifications lancées en local (pas de GitHub Actions) |
 
-## 2. Les quatre écrans
+## 2. Les cinq écrans
 
 Une seule application, une touche par écran, et un mode écran partagé.
 
 1. **Vue extérieure**
 2. **Radar**
 3. **Conduite** (conning)
-4. **Instructeur**
+4. **ECDIS** réduit : route, position, navires AIS, sans profondeurs
+5. **Instructeur**
 
 ## 3. Radar (Élève p. 153-206)
 
@@ -65,6 +66,7 @@ Une seule application, une touche par écran, et un mode écran partagé.
 - Écran partagé en trois : vue extérieure, radar, conduite
 - Ou deux fenêtres, une par écran : le radar et la conduite sur le premier, la vue
   extérieure sur le deuxième
+- L'ECDIS à côté de la vue extérieure quand l'exercice donne une route à suivre
 - Plus tard : profondeurs, autres pannes de machine
 - Physique : inertie, giration, perte de vitesse en virage, distance d'arrêt, vent, courant
 
@@ -126,7 +128,7 @@ avec couleurs, voyants et rythmes de feux. Phares, bateaux-feux et balises radar
 
 ## 7. Hors V1
 
-ECDIS, réseau, amarrage, remorqueurs, ancres, glace, pêche, SAR et SART, VHF,
+ECDIS complet (préparation de route, cartes officielles), réseau, amarrage, remorqueurs, ancres, glace, pêche, SAR et SART, VHF,
 évaluation automatique, rejeu complet de l'exercice.
 
 ## 8. Objectifs de performance (à mesurer)

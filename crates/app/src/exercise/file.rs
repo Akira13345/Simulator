@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use sim::ais::Identity;
 use sim::geo::{KNOT, LatLon, LocalFrame, NM, wrap_pi};
 use sim::{
-    AreaKind, Condition, Conduct, EngineOrder, Environment, Faults, OwnShip, Plan, ShipModel,
-    Shower, Target, Vec2, VesselKind, World,
+    AreaKind, Condition, Conduct, EngineOrder, Environment, Faults, OwnShip, Plan, Route,
+    ShipModel, Shower, Target, Vec2, VesselKind, Waypoint, World,
 };
 
 use super::{Exercise, light_up};
@@ -44,6 +44,9 @@ struct Document {
     faults: Failures,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     showers: Vec<Rain>,
+    /// Points of the route own ship has to follow, departure included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    route: Vec<Point>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ships: Vec<Ship>,
 }
@@ -99,6 +102,14 @@ struct Rain {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Point {
+    name: String,
+    east: f64,
+    north: f64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Ship {
     name: String,
     kind: String,
@@ -109,6 +120,9 @@ struct Ship {
     speed: f64,
     /// Whether she follows the collision regulations.
     rules: bool,
+    /// Whether she avoids the others, but never own ship.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    careless: bool,
     /// Whether she carries a transponder.
     ais: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -156,6 +170,7 @@ pub fn write(exercise: &Exercise) -> String {
             heading,
             speed: rounded(target.ordered_speed / KNOT),
             rules: target.conduct == Conduct::Rules,
+            careless: target.conduct == Conduct::Careless,
             ais: target.ais.is_some(),
             route,
         }
@@ -167,6 +182,14 @@ pub fn write(exercise: &Exercise) -> String {
             north,
             radius: rounded(shower.radius / NM),
             rate: rounded(shower.rate),
+        }
+    };
+    let point = |point: &Waypoint| {
+        let [east, north] = miles(point.place);
+        Point {
+            name: point.name.clone(),
+            east,
+            north,
         }
     };
     let document = Document {
@@ -204,6 +227,11 @@ pub fn write(exercise: &Exercise) -> String {
             ais: faults.ais,
         },
         showers: world.showers.iter().map(rain).collect(),
+        route: world
+            .route
+            .iter()
+            .flat_map(|route| route.points().iter().map(point))
+            .collect(),
         ships: world.targets.iter().map(ship).collect(),
     };
     toml::to_string(&document).expect("an exercise is made of plain values")
@@ -252,9 +280,11 @@ fn read_ship(number: usize, ship: &Ship) -> Result<Target, String> {
     if ship.ais {
         target = target.with_ais(Identity::imaginary(number as u32 + 1));
     }
-    if ship.rules {
-        target.conduct = Conduct::Rules;
-    }
+    target.conduct = match (ship.rules, ship.careless) {
+        (true, _) => Conduct::Rules,
+        (false, true) => Conduct::Careless,
+        (false, false) => Conduct::Passive,
+    };
     target.set_condition(named(&Condition::ALL, &ship.condition)?);
     Ok(target)
 }
@@ -317,6 +347,17 @@ pub fn read(text: &str) -> Result<Exercise, String> {
             rate: within(rain.rate, 0.0..=100.0)?,
         });
     }
+    let points: Result<Vec<_>, String> = d
+        .route
+        .iter()
+        .map(|p| {
+            Ok(Waypoint {
+                name: p.name.clone(),
+                place: place(p.east, p.north)?,
+            })
+        })
+        .collect();
+    world.route = Route::new(points?);
     for (number, ship) in d.ships.iter().enumerate() {
         let target = read_ship(number, ship).map_err(|e| format!("{} : {e}", ship.name))?;
         world.targets.push(target);

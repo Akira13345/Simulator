@@ -259,17 +259,24 @@ impl Target {
         }
     }
 
-    /// Looks at the other ships and decides whether to leave the plan.
-    pub(crate) fn look_out(&mut self, others: &[Seen], env: &Environment) {
-        let chosen = match self.conduct {
-            Conduct::Passive => None,
-            Conduct::Rules => {
-                let planned = self.planned_heading(env);
-                let (me, speed) = (self.seen(), self.ordered_speed);
-                conduct::avoid(&me, planned, speed, self.avoiding, others, env)
+    /// Looks at the other ships and decides whether to leave the plan. `own`
+    /// is the rank of own ship among them.
+    pub(crate) fn look_out(&mut self, others: &[Seen], own: usize, env: &Environment) {
+        let without_own;
+        let watched = match self.conduct {
+            Conduct::Passive => {
+                self.avoiding = None;
+                return;
+            }
+            Conduct::Rules => others,
+            Conduct::Careless => {
+                without_own = [&others[..own], &others[own + 1..]].concat();
+                &without_own
             }
         };
-        self.avoiding = chosen;
+        let planned = self.planned_heading(env);
+        let (me, speed) = (self.seen(), self.ordered_speed);
+        self.avoiding = conduct::avoid(&me, planned, speed, self.avoiding, watched, env);
     }
 
     /// What the target is doing, shown by her lights and shapes.

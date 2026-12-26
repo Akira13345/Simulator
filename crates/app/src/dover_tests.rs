@@ -133,7 +133,7 @@ fn the_strait_is_busy() {
         (11, "strait_bridge", Screen::Bridge, 1),
         (12, "strait_night", Screen::Outside, 1),
         (13, "strait_radar", Screen::Radar, 1),
-        (15, "strait_chart", Screen::Instructor, 0),
+        (16, "strait_chart", Screen::Instructor, 0),
     ] {
         let exercise = library::READY[i](ShipModel::Container);
         let mut state = Simulator {

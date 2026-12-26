@@ -6,6 +6,7 @@ use crate::conduct::Seen;
 use crate::cpa::Approach;
 use crate::environment::{Environment, Shower};
 use crate::geo::{LocalFrame, Vec2};
+use crate::route::Route;
 use crate::ship::OwnShip;
 use crate::signals::{self, Condition};
 use crate::sun::{DAY, Sun};
@@ -30,6 +31,8 @@ pub struct World {
     pub own: OwnShip,
     pub targets: Vec<Target>,
     pub showers: Vec<Shower>,
+    /// Route own ship is asked to follow.
+    pub route: Option<Route>,
     /// Day of the exercise, counted from the 1st of January.
     pub day: f64,
     /// Time at the start, in seconds after midnight UTC.
@@ -57,6 +60,7 @@ impl World {
             own,
             targets: Vec::new(),
             showers: Vec::new(),
+            route: None,
             day: 100.0,
             start_time: 10.0 * 3600.0,
             collision: None,
@@ -166,6 +170,10 @@ impl World {
         }
         self.steps += 1;
         self.watch_distances();
+        let time = self.time();
+        if let Some(route) = &mut self.route {
+            route.follow(self.own.position(), time);
+        }
     }
 
     /// Lets each target decide what to do about the others.
@@ -180,7 +188,7 @@ impl World {
         for (i, target) in self.targets.iter_mut().enumerate() {
             // Own ship takes the place of the one who looks.
             let me = std::mem::replace(&mut ships[i], own);
-            target.look_out(&ships, &self.environment);
+            target.look_out(&ships, i, &self.environment);
             if let Some(area) = self.area
                 && area.height(target.stem()) > 0.0
             {
@@ -341,6 +349,31 @@ mod tests {
         let heading = w.targets[0].heading().to_degrees();
         assert!((heading - 180.0).abs() < 1.0, "{heading}");
         assert_eq!(w.collision(), None);
+    }
+
+    #[test]
+    fn a_careless_target_only_forgets_own_ship() {
+        use crate::conduct::Conduct;
+        let mut w = world();
+        w.targets[0].conduct = Conduct::Careless;
+        // Crosses her bow from port to starboard, after own ship is met.
+        let mut other = w.targets[0].clone();
+        other.name = "B".to_owned();
+        other.place(Vec2::new(-13.0 * NM, -7.0 * NM));
+        other.plan = Plan::Heading(90f64.to_radians());
+        other.conduct = Conduct::Passive;
+        other.settle();
+        w.targets.push(other);
+        play(&mut w, 14.0);
+        assert!(!w.targets[0].is_avoiding(), "own ship is still ahead");
+        play(&mut w, 20.0);
+        assert_eq!(w.collision().map(|c| c.name.as_str()), Some("A"));
+        let mut avoided = false;
+        while w.time() < 5400.0 {
+            w.advance(20.0);
+            avoided |= w.targets[0].is_avoiding();
+        }
+        assert!(avoided, "she keeps clear of the other");
     }
 
     #[test]
