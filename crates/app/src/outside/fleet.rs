@@ -13,11 +13,11 @@ use super::{narrow, with};
 
 /// Colours of the hulls, picked from the name of each ship.
 const PAINTS: [Rgb; 6] = [
-    [0.10, 0.16, 0.30],
+    [0.13, 0.20, 0.32],
     [0.12, 0.12, 0.13],
-    [0.42, 0.12, 0.10],
-    [0.10, 0.30, 0.26],
-    [0.16, 0.34, 0.52],
+    [0.42, 0.15, 0.12],
+    [0.13, 0.30, 0.27],
+    [0.20, 0.36, 0.50],
     [0.36, 0.36, 0.38],
 ];
 
@@ -48,6 +48,7 @@ pub fn fleet(world: &World, eye: &Eye, camera: &Camera, sea: &Sea) -> Fleet {
         let (place, axes) = afloat(target, eye, sea);
         let mut ship = solid(place, axes, PAINTS[letters % PAINTS.len()], wake);
         ship.pace[0] = target.speed().abs() as f32;
+        ship.paint[3] = (letters % 64) as f32 / 64.0;
         fleet.solids.push((Model::Vessel(target.kind), ship));
     }
     fleet.vessels = fleet.solids.len();

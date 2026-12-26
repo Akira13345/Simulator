@@ -39,11 +39,10 @@ pub fn build(area: &Area) -> Vec<Vertex> {
     for triangle in land::triangles(area, 0) {
         let middle = (triangle[0] + triangle[1] + triangle[2]) * (1.0 / 3.0);
         let colour = soil(area, middle);
-        out.extend(triangle.map(|p| Vertex {
-            position: raised(p, area.ground(p) as f32),
-            normal: slope(area, p),
-            colour,
-        }));
+        out.extend(
+            triangle
+                .map(|p| Vertex::ground(raised(p, area.ground(p) as f32), slope(area, p), colour)),
+        );
     }
     for outline in &area.land {
         for (&a, &b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
@@ -122,11 +121,7 @@ fn face(a: Vec2, b: Vec2, top: [f32; 2], colour: Colour, out: &mut Vec<Vertex>) 
         raised(b, top[1]),
         raised(a, top[0]),
     ];
-    out.extend([0, 1, 2, 0, 2, 3].map(|i: usize| Vertex {
-        position: corners[i],
-        normal,
-        colour,
-    }));
+    out.extend([0, 1, 2, 0, 2, 3].map(|i: usize| Vertex::ground(corners[i], normal, colour)));
 }
 
 fn breakwater(a: Vec2, b: Vec2, out: &mut Vec<Vertex>) {
@@ -137,9 +132,8 @@ fn breakwater(a: Vec2, b: Vec2, out: &mut Vec<Vertex>) {
     for i in 0..4 {
         face(corners[i], corners[(i + 1) % 4], [height; 2], STONE, out);
     }
-    out.extend([0, 1, 2, 0, 2, 3].map(|i: usize| Vertex {
-        position: raised(corners[i], height),
-        normal: [0.0, 0.0, 1.0],
-        colour: STONE,
-    }));
+    out.extend(
+        [0, 1, 2, 0, 2, 3]
+            .map(|i: usize| Vertex::ground(raised(corners[i], height), [0.0, 0.0, 1.0], STONE)),
+    );
 }

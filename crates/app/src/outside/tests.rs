@@ -1,3 +1,5 @@
+use std::f64::consts::FRAC_PI_2;
+
 use eframe::egui::{Key, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -369,4 +371,26 @@ fn a_shower_hides_the_ships() {
         shower.rate = 30.0;
     });
     screenshot(&mut h, "outside_rain");
+}
+
+#[test]
+fn close_ships_have_shadows_and_lit_cabins() {
+    let shown = |name: &str, hour: f64| {
+        let mut h = outside(|s| {
+            s.restart(ShipModel::Ferry);
+            s.world.environment.clouds = 0.2;
+            s.world.start_time = hour * 3600.0;
+            s.world.targets = vec![
+                vessel(VesselKind::Container, 0.0, 420.0, 325.0),
+                vessel(VesselKind::Ferry, 170.0, 330.0, 200.0),
+                vessel(VesselKind::Tug, 60.0, 110.0, 325.0),
+            ];
+        });
+        h.state_mut().outside.camera.face(FRAC_PI_2);
+        h.run();
+        screenshot(&mut h, &format!("outside_close_{name}"));
+        brightness(&mut h, 0.45, 0.6)
+    };
+    let (day, night) = (shown("day", 16.5), shown("night", 1.0));
+    assert!(day > 4.0 * night, "{day} by day, {night} by night");
 }

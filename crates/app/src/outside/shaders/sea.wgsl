@@ -117,14 +117,15 @@ fn wake_at(track: vec2f, wake: vec4f, ahead: vec2f, pattern_here: vec4f) -> vec4
             continue;
         }
         let edge = half_beam * select(0.7, 0.5, i == 1) + 0.345 * since;
-        let width = 2.0 + 0.07 * since + half_beam * 0.25;
+        let width = min(2.0, half_beam * 0.2) + 0.07 * since + half_beam * 0.25;
         let near = (across - edge) / width;
         let arm = exp(-near * near) * pow(1.0 + since / (2.0 * half_beam), -0.45);
         // The crests lie at 35 degrees from the track.
         let normal = normalize(starboard * side * 0.82 + ahead * 0.57);
         let phase = (across * 0.82 - since * 0.57) * TAU / length;
         slope += normal * cos(phase) * arm * 0.30;
-        let first = exp(-since / (0.16 * wake.y)) * (1.0 - 0.45 * f32(i));
+        let first = exp(-since / (0.16 * wake.y)) * (1.0 - 0.45 * f32(i))
+            * smoothstep(0.0, 0.05 * wake.y, since);
         foam = max(foam, 1.2 * arm * first * smoothstep(0.25, 0.6, pattern_here.y));
     }
     let slick = inside * step(0.0, astern) * exp(-astern / (wake.y * 4.5));
@@ -195,11 +196,15 @@ fn water_colour(corner: SeaCorner) -> vec3f {
     // Rough water reflects a higher part of the sky than a mirror would.
     bounced.z = abs(bounced.z) + spread * 0.75;
     bounced = normalize(bounced);
-    let reflected = sky_at(bounced, 2.0 + 5.0 * smoothstep(0.0, 0.3, spread)).rgb;
+    var reflected = sky_at(bounced, 2.0 + 5.0 * smoothstep(0.0, 0.3, spread)).rgb;
+    let ship = mirrored(corner.raised, bounced, spread);
+    let around = mix(mix(scene.horizon.rgb, scene.zenith.rgb, 0.4), grey_sky(), dullness());
+    reflected = mix(reflected, ship.rgb * around * 0.6, ship.a);
 
     let shade = corner.weather.y;
-    let sun = sunlight() * shade;
-    let day = 0.45 + 0.55 * shade;
+    let clear = sun_on_water(corner.raised);
+    let sun = sunlight() * shade * clear;
+    let day = 0.45 + 0.55 * shade * (0.45 + 0.55 * clear);
     // Light that crossed a crest comes out green.
     let through = clamp(height * strength / (scene.haze.w * 0.5 + 0.4), 0.0, 1.5);
     let against = pow(max(dot(direction.xy, normalize(scene.sun.xy + 1e-5)), 0.0), 3.0);
