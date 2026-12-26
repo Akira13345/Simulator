@@ -93,6 +93,14 @@ capacité de manœuvre restreinte, handicapé par son tirant d'eau, au mouillage
 Système IALA, région A : latérales, cardinales, danger isolé, eaux saines, spéciales,
 avec couleurs, voyants et rythmes de feux. Phares, bateaux-feux et balises radar (racons).
 
+### Sons
+
+- Machine, propulseur d'étrave, vent, mer et pluie, plus forts depuis les ailerons
+- Sifflet, cloche et gong ; signaux des autres navires (règles 34 et 35), selon leur
+  taille, leur distance et leur direction (annexe III)
+- Alarmes du radar, du navire et de l'équipage ; abordage et échouement
+- Calculés par le programme : aucun fichier audio à distribuer
+
 ## 6. Instructeur (Instr. ch. 2 et 3)
 
 - Carte de la zone : placer son navire et les cibles ; côtes, bouées et voies de circulation
