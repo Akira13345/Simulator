@@ -30,12 +30,13 @@ pub use gpu::install;
 
 /// A dark object disappears when 2 % of the contrast is left.
 const CONTRAST_LEFT: f64 = 3.912;
-/// Size of the pattern of foam, repeated over the sea.
-const PATCH: f64 = 4096.0;
+/// The clouds are the same after this distance, in metres: a multiple of the
+/// sizes in `common.wgsl`.
+const CLOUD_TILE: f64 = 32_000.0;
+/// Height of the clouds in fair weather, then under a covered sky, in metres.
+const CLOUD_BASE: (f64, f64) = (1100.0, 650.0);
 /// Width of the readings in the bar, in points.
 const READINGS: f32 = 270.0;
-/// Part of the sky covered by clouds.
-const CLOUDS: f32 = 0.42;
 
 /// Directions offered by the bar, from the bow.
 const FACES: [(&str, f64); 4] = [
@@ -78,40 +79,47 @@ fn foam(wind: f64) -> f64 {
 }
 
 /// Gathers what the graphics card needs to know.
-fn scene(world: &World, eye: &Eye, picture_height: f64) -> gpu::Scene {
+fn scene(world: &World, eye: &Eye, sea: &Sea, picture_height: f64) -> gpu::Scene {
     let environment = &world.environment;
     let sun = world.sun();
     let light = Light::at(sun.altitude);
-    let sea = Sea::new(environment, eye.position, world.time());
     let level = Vec2::from_bearing(sun.azimuth, sun.altitude.cos());
-    let drift = environment.wind() * (world.time() * -1.5);
+    let above = eye.position - environment.wind() * (world.time() * 1.5);
+    let downwind = Vec2::from_bearing(environment.wind().bearing(), 1.0);
+    let mut rain = 0f64;
     let mut showers = [[0.0; 4]; gpu::SHOWERS];
     for (place, shower) in showers.iter_mut().zip(&world.showers) {
         let from_eye = shower.position - eye.position;
         let haze = rain_haze(shower.rate);
+        let away = from_eye.length() / shower.radius;
+        rain = rain.max((shower.rate / 15.0).min(1.0) * (1.0 - away * away));
         *place = [from_eye.x, from_eye.y, shower.radius, haze].map(|v| v as f32);
     }
     // Repeated far away so that the numbers stay precise.
-    let near = |v: f64| v.rem_euclid(PATCH);
+    let near = |v: f64| v.rem_euclid(CLOUD_TILE);
+    let base = CLOUD_BASE.0 + (CLOUD_BASE.1 - CLOUD_BASE.0) * environment.clouds;
     gpu::Scene {
         right: narrow(eye.right, eye.tangents[0]),
         up: narrow(eye.up, eye.tangents[1]),
         forward: narrow(eye.forward, eye.height),
         sun: narrow([level.x, level.y, sun.altitude.sin()], light.stars.into()),
-        sun_colour: with(light.sun, CLOUDS),
-        zenith: with(light.zenith, 0.0),
-        horizon: with(light.horizon, 0.0),
-        water: with(light.water, 0.0),
+        sun_colour: with(light.sun, environment.clouds as f32),
+        zenith: with(light.zenith, world.time().rem_euclid(3600.0) as f32),
+        horizon: with(light.horizon, rain.max(0.0) as f32),
+        water: with(light.water, foam(environment.wind_speed) as f32),
         haze: [
             CONTRAST_LEFT / environment.visibility,
             2.0 * eye.tangents[1] / picture_height,
-            f64::from(sea.roughness),
-            foam(environment.wind_speed),
+            sea.roughness,
+            environment.wave_height(),
         ]
         .map(|v| v as f32),
-        drift: [drift.x, drift.y, near(eye.position.x), near(eye.position.y)].map(|v| v as f32),
+        fan: eye.fan().map(|v| v as f32),
+        clouds: [near(above.x), near(above.y), base, sea.steepness].map(|v| v as f32),
+        drift: [0.0, 0.0, downwind.x, downwind.y].map(|v| v as f32),
+        cascades: sea.squares(eye.position),
+        groups: sea.groups(eye.position),
         showers,
-        waves: sea.waves,
     }
 }
 
@@ -195,16 +203,15 @@ impl OutsideView {
             self.camera.change_zoom((f64::from(wheel) / 300.0).exp());
         }
 
+        let world = &world.between_steps();
         let aspect = f64::from(rect.width() / rect.height());
         self.camera.aspect = aspect;
         let eye = self.camera.eye(world, aspect, f64::from(rate));
         let height = gpu::picture_size(rect, ui.ctx().pixels_per_point())[1];
-        let scene = scene(world, &eye, f64::from(height));
-        painter.add(gpu::view(
-            rect,
-            scene,
-            fleet::fleet(world, &eye, &self.camera),
-        ));
+        let sea = Sea::new(&world.environment, world.time());
+        let scene = scene(world, &eye, &sea, f64::from(height));
+        let fleet = fleet::fleet(world, &eye, &self.camera, &sea);
+        painter.add(gpu::view(rect, scene, sea, fleet));
         let heading = world.own.heading();
         bearing_scale(&painter, rect, heading, heading + self.camera.yaw(), &eye);
     }

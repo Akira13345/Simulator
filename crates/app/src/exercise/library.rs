@@ -328,6 +328,7 @@ fn lights(model: ShipModel) -> Exercise {
 fn fog(model: ShipModel) -> Exercise {
     let mut scene = Scene::new(model, 0.0, EngineOrder::HalfAhead, 7.5);
     scene.world.environment.visibility = 0.4 * NM;
+    scene.world.environment.clouds = 0.8;
     scene.world.environment.wind_speed = 4.0 * KNOT;
     for (name, kind, course, knots, minutes, miss) in [
         ("Écho 1", VesselKind::Container, 170.0, 12.0, 12.0, 0.1),
@@ -399,6 +400,7 @@ fn dense_traffic(model: ShipModel) -> Exercise {
 fn dense_traffic_at_night(model: ShipModel) -> Exercise {
     let mut scene = traffic(model, 2.0);
     scene.world.environment.visibility = 5.0 * NM;
+    scene.world.environment.clouds = 0.6;
     scene.world.showers.push(Shower {
         position: Vec2::new(1.5 * NM, 4.5 * NM),
         radius: 1.2 * NM,
@@ -468,6 +470,7 @@ pub fn surprise(model: ShipModel, seed: u64) -> Exercise {
             scene.world.targets.pop();
         }
     }
+    scene.world.environment.clouds = pick(0.05, 1.0);
     let briefing = format!(
         "Situation tirée au hasard, route au {heading:03.0}, visibilité {}. Attention : certains \
          navires ne respectent pas les règles.",

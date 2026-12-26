@@ -301,6 +301,12 @@ impl OwnShip {
         &self.particulars
     }
 
+    /// Goes on for less than a step without any change of speed.
+    pub(crate) fn glide(&mut self, dt: f64) {
+        self.position += self.ground_velocity * dt;
+        self.heading = wrap_tau(self.heading + self.rate_of_turn * dt);
+    }
+
     pub fn position(&self) -> Vec2 {
         self.position
     }

@@ -15,6 +15,9 @@ pub const ZOOMS: std::ops::RangeInclusive<f64> = 4.0..=20.0;
 const LEVEL: f64 = -3.0 * PI / 180.0;
 const PITCHES: (f64, f64) = (-60.0 * PI / 180.0, 40.0 * PI / 180.0);
 
+/// Radius of the earth as seen, the same as in `common.wgsl`.
+const EARTH: f64 = 7.4e6;
+
 /// Direction or place in space: east, north, up.
 pub type Vec3 = [f64; 3];
 
@@ -103,6 +106,37 @@ impl Eye {
                 dot(direction, self.up) / depth / self.tangents[1],
             ]
         })
+    }
+}
+
+impl Eye {
+    /// Bearing of the middle of the water in sight and half its width, then
+    /// lowest and highest angles below the horizontal, a little wider than
+    /// what is seen since waves move the water.
+    pub fn fan(&self) -> [f64; 4] {
+        let middle = Vec2::new(self.forward[0], self.forward[1]).bearing();
+        let mut half = 0f64;
+        let mut dips = [PI / 2.0, 0.0];
+        for (across, up) in [
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (-1.0, 1.0),
+            (1.0, 1.0),
+        ] {
+            let [x, y, z] = combine([
+                (self.forward, 1.0),
+                (self.right, across * self.tangents[0]),
+                (self.up, up * self.tangents[1]),
+            ]);
+            half = half.max(wrap_pi(Vec2::new(x, y).bearing() - middle).abs());
+            let dip = (-z).atan2(x.hypot(y));
+            dips = [dips[0].min(dip), dips[1].max(dip)];
+        }
+        let horizon = (2.0 * self.height / EARTH).sqrt();
+        let lowest = (dips[0] * 0.9).max(horizon);
+        let highest = (dips[1] * 1.1 + 0.01).clamp(lowest + 0.01, 1.55);
+        [middle, (half * 1.08 + 0.02).min(PI), lowest, highest]
     }
 }
 
@@ -263,6 +297,25 @@ impl Axes {
             ahead,
             right: mix(still.right, cos_roll, upright, -sin_roll),
             up: mix(upright, cos_roll, still.right, sin_roll),
+        }
+    }
+
+    /// The same, leaning with water that rises to the east and to the north.
+    pub fn tilted(self, slope: Vec2) -> Self {
+        let lean = |axis: Vec3| {
+            let climb = axis[0] * slope.x + axis[1] * slope.y;
+            let size = (1.0 + climb * climb).sqrt();
+            [axis[0] / size, axis[1] / size, climb / size]
+        };
+        let (ahead, right) = (lean(self.ahead), lean(self.right));
+        Self {
+            ahead,
+            right,
+            up: [
+                right[1] * ahead[2] - right[2] * ahead[1],
+                right[2] * ahead[0] - right[0] * ahead[2],
+                right[0] * ahead[1] - right[1] * ahead[0],
+            ],
         }
     }
 

@@ -66,7 +66,14 @@ struct Weather {
     current_set: f64,
     current_drift: f64,
     visibility: f64,
+    /// Part of the sky covered, missing from the first files.
+    #[serde(default = "some_clouds")]
+    clouds: f64,
     variation: f64,
+}
+
+fn some_clouds() -> f64 {
+    Environment::default().clouds
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -184,6 +191,7 @@ pub fn write(exercise: &Exercise) -> String {
             current_set: degrees(env.current_set),
             current_drift: rounded(env.current_drift / KNOT),
             visibility: rounded(env.visibility / NM),
+            clouds: rounded(env.clouds),
             variation: degrees(env.variation),
         },
         faults: Failures {
@@ -299,6 +307,7 @@ pub fn read(text: &str) -> Result<Exercise, String> {
         current_set: angle(d.weather.current_set)?,
         current_drift: within(d.weather.current_drift, 0.0..=10.0)? * KNOT,
         visibility: within(d.weather.visibility, 0.05..=60.0)? * NM,
+        clouds: within(d.weather.clouds, 0.0..=1.0)?,
         variation: angle(d.weather.variation)?,
     };
     for rain in &d.showers {

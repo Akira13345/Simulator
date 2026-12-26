@@ -273,6 +273,7 @@ pub fn crossing_the_lanes(model: ShipModel) -> Exercise {
 pub fn fog_in_the_strait(model: ShipModel) -> Exercise {
     let mut scene = scene(model, (51.000, 1.575), 44.0, 6.5);
     scene.world.environment.visibility = 0.4 * NM;
+    scene.world.environment.clouds = 0.8;
     scene.world.environment.wind_speed = 4.0 * KNOT;
     scene.meet(
         "Écho 1",

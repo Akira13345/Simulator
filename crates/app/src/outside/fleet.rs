@@ -8,6 +8,7 @@ use super::camera::{Axes, Camera, Eye, Vec3, combine};
 use super::gpu::{Fleet, Lamp, Ship};
 use super::light::{self, Rgb};
 use super::models::Model;
+use super::waves::Sea;
 use super::{narrow, with};
 
 /// Colours of the hulls, picked from the name of each ship.
@@ -26,12 +27,13 @@ const MARKS_SIGHT: f64 = 6.0 * NM;
 const LIGHTS_SIGHT: f64 = 1.5;
 
 /// Own ship then the others, as seen by the eyes.
-pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
+pub fn fleet(world: &World, eye: &Eye, camera: &Camera, sea: &Sea) -> Fleet {
     let own = &world.own;
     let size = (own.particulars().length, own.particulars().beam);
     let wake = wake(size, own.speed_through_water(), own.rate_of_turn());
     let place = from_eye(eye, own.position());
-    let mine = solid(place, eye.deck, PAINTS[0], wake);
+    let mut mine = solid(place, eye.deck, PAINTS[0], wake);
+    mine.pace[0] = own.speed_through_water().abs() as f32;
     let mut fleet = Fleet {
         solids: vec![(Model::Own(own.model()), mine)],
         land: world.area.map(|area| {
@@ -43,9 +45,9 @@ pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
     for target in &world.targets {
         let letters = target.name.bytes().map(usize::from).sum::<usize>();
         let wake = self::wake(target.kind.dimensions(), target.speed(), target.turn_rate());
-        let place = from_eye(eye, target.position());
-        let axes = Axes::level(target.heading());
-        let ship = solid(place, axes, PAINTS[letters % PAINTS.len()], wake);
+        let (place, axes) = afloat(target, eye, sea);
+        let mut ship = solid(place, axes, PAINTS[letters % PAINTS.len()], wake);
+        ship.pace[0] = target.speed().abs() as f32;
         fleet.solids.push((Model::Vessel(target.kind), ship));
     }
     fleet.vessels = fleet.solids.len();
@@ -63,12 +65,11 @@ pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
     if let Some(area) = world.area {
         let sight = MARKS_SIGHT * camera.zoom().max(1.0);
         let shining = is_lit.then_some((world.time(), faintest));
-        marks(area, eye, sight, shining, &mut fleet);
+        marks(area, eye, sight, shining, sea, &mut fleet);
     }
     for target in &world.targets {
         let rig = target.kind.rig();
-        let place = from_eye(eye, target.position());
-        let axes = Axes::level(target.heading());
+        let (place, axes) = afloat(target, eye, sea);
         if is_day {
             for shape in rig.shapes(target.condition()) {
                 let ship = hoisted(place, axes, &shape);
@@ -91,7 +92,14 @@ pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
 
 /// Marks closer than `sight`, and their lights when they shine: `shining` gives
 /// the time and the weakest light seen.
-fn marks(area: &Area, eye: &Eye, sight: f64, shining: Option<(f64, f64)>, fleet: &mut Fleet) {
+fn marks(
+    area: &Area,
+    eye: &Eye,
+    sight: f64,
+    shining: Option<(f64, f64)>,
+    sea: &Sea,
+    fleet: &mut Fleet,
+) {
     for mark in &area.marks {
         let range = (mark.position - eye.position).length();
         let mut place = from_eye(eye, mark.position);
@@ -104,7 +112,11 @@ fn marks(area: &Area, eye: &Eye, sight: f64, shining: Option<(f64, f64)>, fleet:
         if range < sight {
             // They all lie the same way, turned by the tide.
             let mut axes = Axes::level(0.7);
-            if !floats {
+            if floats {
+                let (height, slope) = sea.lift(mark.position, 5.0);
+                place[2] += height;
+                axes = axes.tilted(slope);
+            } else {
                 let light = mark.light.as_ref().map_or(0.0, |l| l.height);
                 axes.up = axes.up.map(|v| v * (light - ground).max(8.0));
                 place[2] += ground;
@@ -148,6 +160,14 @@ fn own_signals(world: &World, eye: &Eye, (is_day, faintest): (bool, f64), fleet:
     }
 }
 
+/// Place and axes of a vessel carried by the waves.
+fn afloat(target: &Target, eye: &Eye, sea: &Sea) -> (Vec3, Axes) {
+    let (height, slope) = sea.lift(target.position(), target.kind.dimensions().0);
+    let mut place = from_eye(eye, target.position());
+    place[2] += height;
+    (place, Axes::level(target.heading()).tilted(slope))
+}
+
 /// Place on the water, from the eyes.
 fn from_eye(eye: &Eye, position: Vec2) -> Vec3 {
     let away = position - eye.position;
@@ -171,6 +191,7 @@ fn solid(place: Vec3, axes: Axes, paint: Rgb, wake: [f64; 4]) -> Ship {
         up: narrow(axes.up, place[2]),
         paint: with(paint, 1.0),
         wake: wake.map(|v| v as f32),
+        pace: [0.0; 4],
     }
 }
 
