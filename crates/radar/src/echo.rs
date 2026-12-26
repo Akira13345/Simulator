@@ -5,7 +5,7 @@
 //! Earth, by reflection on the sea and by anything standing in the way.
 
 use sim::geo::{NM, wrap_pi};
-use sim::{Vec2, VesselKind, World};
+use sim::{Mark, MarkKind, Vec2, VesselKind, World};
 
 use crate::land;
 use crate::settings::Band;
@@ -16,6 +16,9 @@ const HORIZON: f64 = 2.23;
 const POINT_SPACING: f64 = 10.0;
 /// Nothing closer than this can be told apart from the transmission.
 const BLIND_RANGE: f64 = 30.0;
+
+/// Marks further than this are too small to be worth looking for, in metres.
+const MARKS_REACH: f64 = 14.0 * NM;
 
 /// Block that sends echoes back.
 #[derive(Debug, Clone, Copy)]
@@ -72,6 +75,24 @@ pub(crate) fn reflectors(world: &World) -> Vec<Reflector> {
         .collect()
 }
 
+fn mark_reflector(mark: &Mark) -> Reflector {
+    let [length, beam, height] = mark.dimensions();
+    Reflector {
+        position: mark.position,
+        heading: 0.6,
+        length,
+        beam,
+        height,
+        // Buoys carry a reflector made to be seen.
+        reflectivity: match mark.kind {
+            MarkKind::LightVessel => 2.0,
+            MarkKind::Lighthouse | MarkKind::Beacon => 0.5,
+            _ => 4.0,
+        },
+        hidden: 0.0,
+    }
+}
+
 fn reflectivity(kind: VesselKind) -> f64 {
     match kind {
         VesselKind::Container
@@ -97,6 +118,8 @@ struct Shadow {
 pub(crate) fn world_points(world: &World, antenna: &Antenna) -> Vec<EchoPoint> {
     let mut reflectors = reflectors(world);
     if let Some(area) = world.area {
+        let is_near = |m: &&Mark| (m.position - antenna.position).length() < MARKS_REACH;
+        reflectors.extend(area.marks.iter().filter(is_near).map(mark_reflector));
         reflectors.retain_mut(|r| {
             r.hidden = land::hidden_by_land(area, antenna, r.position);
             r.hidden < r.height

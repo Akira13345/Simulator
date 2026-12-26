@@ -114,6 +114,12 @@ fn scene(world: &World, eye: &Eye, picture_height: f64) -> gpu::Scene {
 }
 
 impl OutsideView {
+    /// Takes the binoculars.
+    #[cfg(test)]
+    pub fn look_closer(&mut self) {
+        self.camera.take_binoculars(true);
+    }
+
     pub fn show(&mut self, world: &mut World, rate: u32, ui: &mut Ui) {
         if ui.input(|i| i.key_pressed(Key::J)) && !ui.ctx().egui_wants_keyboard_input() {
             let taken = !self.camera.binoculars();

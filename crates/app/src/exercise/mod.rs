@@ -2,6 +2,7 @@
 
 pub mod file;
 pub mod library;
+mod strait;
 
 use sim::{Lamp, OwnShip, ShipModel, World};
 

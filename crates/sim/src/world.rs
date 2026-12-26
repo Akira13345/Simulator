@@ -162,6 +162,11 @@ impl World {
             // Own ship takes the place of the one who looks.
             let me = std::mem::replace(&mut ships[i], own);
             target.look_out(&ships, &self.environment);
+            if let Some(area) = self.area
+                && area.height(target.stem()) > 0.0
+            {
+                target.stop();
+            }
             ships[i] = me;
         }
     }

@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use crate::collision::Hull;
 use crate::geo::{LatLon, LocalFrame, NM, Vec2};
+use crate::marks::Mark;
 
 /// Side of the cells of the fine grid, in metres.
 const CELL: f64 = 32.0;
@@ -53,6 +54,7 @@ pub struct Area {
     pub zones: Vec<Line>,
     /// Outer limits of the lanes and separation lines.
     pub boundaries: Vec<Line>,
+    pub marks: Vec<Mark>,
     /// South-west and north-east corners.
     pub limits: [Vec2; 2],
     relief: Grid,
@@ -125,6 +127,11 @@ impl Area {
         let land = lines("land");
         let walls = lines("wall");
         let cover = cover(&land, &walls, limits, &relief);
+        let marks = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("mark ")?.split_once(' '))
+            .filter_map(|(place, rest)| Mark::read(frame.to_local(position(place)?), rest))
+            .collect();
         let boundaries = [lines("boundary"), lines("line")].concat();
         Self {
             kind,
@@ -134,6 +141,7 @@ impl Area {
             lanes: lines("lane"),
             zones: lines("zone"),
             boundaries,
+            marks,
             limits,
             relief,
             cover,

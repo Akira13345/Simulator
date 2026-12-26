@@ -10,9 +10,10 @@ use sim::{
     VesselKind, World,
 };
 
-use super::{Exercise, Ready, light_up};
+use super::{Exercise, Ready, light_up, strait};
 
-pub const READY: [Ready; 12] = [
+/// The last ones have no planned danger.
+pub const READY: [Ready; 17] = [
     head_on,
     from_starboard,
     from_port,
@@ -24,29 +25,34 @@ pub const READY: [Ready; 12] = [
     fog,
     dense_traffic,
     dense_traffic_at_night,
+    strait::north_east_lane,
+    strait::south_west_lane_at_night,
+    strait::crossing_the_lanes,
+    strait::fog_in_the_strait,
+    strait::free,
     open_sea,
 ];
 
 /// A situation being put together.
-struct Scene {
-    world: World,
+pub(super) struct Scene {
+    pub world: World,
 }
 
 /// A ship that comes close to own ship if nobody does anything.
-struct Meeting {
-    kind: VesselKind,
+pub(super) struct Meeting {
+    pub kind: VesselKind,
     /// Course compared with own ship's, in degrees.
-    course: f64,
-    knots: f64,
+    pub course: f64,
+    pub knots: f64,
     /// Time to the closest approach.
-    minutes: f64,
+    pub minutes: f64,
     /// Distance at the closest approach in nautical miles, counted to the
     /// right of the track the target follows on a relative motion radar.
-    miss: f64,
+    pub miss: f64,
 }
 
 impl Scene {
-    fn new(model: ShipModel, heading: f64, engine: EngineOrder, hour: f64) -> Self {
+    pub fn new(model: ShipModel, heading: f64, engine: EngineOrder, hour: f64) -> Self {
         let frame = LocalFrame::new(LatLon {
             lat: 48.6,
             lon: -6.4,
@@ -64,7 +70,7 @@ impl Scene {
         Self { world }
     }
 
-    fn meet(&mut self, name: &str, meeting: Meeting) -> &mut Target {
+    pub fn meet(&mut self, name: &str, meeting: Meeting) -> &mut Target {
         let own = &self.world.own;
         let heading = wrap_tau(own.heading() + meeting.course.to_radians());
         let speed = meeting.knots * KNOT;
@@ -80,7 +86,7 @@ impl Scene {
         self.world.targets.last_mut().expect("it was just added")
     }
 
-    fn exercise(mut self, title: &str, briefing: &str, answer: &str) -> Exercise {
+    pub fn exercise(mut self, title: &str, briefing: &str, answer: &str) -> Exercise {
         light_up(&mut self.world);
         Exercise {
             title: title.to_owned(),
@@ -577,6 +583,9 @@ mod tests {
             }
             world.advance(20.0);
         }
+        if world.aground().is_some() {
+            return 0.0;
+        }
         let closest = |t: &Target| t.closest().expect("time has passed").0 / NM;
         world
             .targets
@@ -601,9 +610,11 @@ mod tests {
 
     #[test]
     fn every_exercise_is_dangerous_at_once_but_can_be_solved() {
-        let (_, exercises) = READY.split_last().expect("there are exercises");
+        let exercises = &READY[..READY.len() - 2];
         std::thread::scope(|scope| {
-            for model in ShipModel::ALL {
+            let halves = exercises.chunks(exercises.len().div_ceil(2));
+            let shares = halves.flat_map(|half| ShipModel::ALL.map(|model| (model, half)));
+            for (model, exercises) in shares {
                 scope.spawn(move || {
                     for ready in exercises {
                         let exercise = ready(model);
