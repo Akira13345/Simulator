@@ -13,6 +13,7 @@ use crate::instructor::{Instructor, Request};
 use crate::outside::OutsideView;
 use crate::radar_screen::RadarScreen;
 use crate::session_bar;
+use crate::sound::Sounds;
 use crate::split::Split;
 use crate::windows::{SecondWindow, Window};
 
@@ -41,6 +42,7 @@ pub struct Simulator {
     pub radar_screen: RadarScreen,
     pub outside: OutsideView,
     pub conning: Conning,
+    pub sounds: Sounds,
     pub split: Split,
     pub world: World,
     /// Exercise being played, with the situation at its start.
@@ -63,6 +65,7 @@ impl Default for Simulator {
             radar_screen: RadarScreen::default(),
             outside: OutsideView::default(),
             conning: Conning::default(),
+            sounds: Sounds::default(),
             split: Split::default(),
             world: exercise.world.clone(),
             exercise,
@@ -92,7 +95,13 @@ impl Simulator {
             self.paused = accidents(&self.world) > before;
         }
         self.radar.update(&self.world);
-        self.conning.update(&self.world, self.playing());
+        let playing = self.playing();
+        self.conning.update(&self.world, playing);
+        if !playing.paused {
+            self.radar_screen.listen(&self.radar);
+        }
+        let camera = &self.outside.camera;
+        self.sounds.update(&self.world, camera, playing);
     }
 
     /// What is changed before the start belongs to the exercise.
@@ -125,6 +134,7 @@ impl Simulator {
         self.world = self.exercise.world.clone();
         self.radar.restart();
         self.conning.restart();
+        self.sounds.restart();
         self.debrief.restart();
     }
 
@@ -218,6 +228,9 @@ impl Simulator {
             if pressed(key) {
                 self.choose(window, screen, ui.ctx());
             }
+        }
+        if pressed(Key::S) {
+            self.sounds.muted = !self.sounds.muted;
         }
         if pressed(Key::D) {
             self.toggle_second_window();

@@ -13,6 +13,7 @@ use super::menu::{Item, Limit, Menu, Value};
 use super::video::{self, Chart};
 use super::{MENU, Page, RadarScreen, one_decimal};
 use crate::format;
+use crate::sound::{Alarm as Sound, Buzzer};
 
 /// How close to a target the mouse must be, on the grid.
 const REACH: f32 = 16.0;
@@ -32,7 +33,6 @@ pub const PAST_INTERVALS: [(&str, f64); 7] = [
     ("8 MIN", 480.0),
     ("16 MIN", 960.0),
 ];
-/// Sound of a new alarm.
 /// Longest vectors, in minutes. Data beyond this are not shown either.
 pub const LONGEST_TIME: f64 = 99.0;
 
@@ -58,10 +58,11 @@ pub struct Arpa {
     pub vector_timeout: bool,
     /// Time from which the vectors have not matched the motion.
     mismatch_since: Option<f64>,
-    /// New alarms are heard.
+    /// Alarms are heard until they are acknowledged.
     pub buzzer: bool,
     /// Alarms already heard.
     heard: u64,
+    sound: Buzzer,
 }
 
 impl Default for Arpa {
@@ -77,8 +78,9 @@ impl Default for Arpa {
             identity: false,
             vector_timeout: false,
             mismatch_since: None,
-            buzzer: false,
+            buzzer: true,
             heard: 0,
+            sound: Buzzer::default(),
         }
     }
 }
@@ -393,13 +395,17 @@ impl RadarScreen {
         }
     }
 
+    /// Sounds the alarms, whatever the screen shown.
+    pub fn listen(&mut self, radar: &Scanner) {
+        let raised = radar.alarms.raised();
+        let is_new = raised > std::mem::replace(&mut self.arpa.heard, raised);
+        let calls = self.arpa.buzzer && radar.alarms.pending().is_some();
+        let alarm = calls.then_some(Sound::Radar);
+        self.arpa.sound.update(alarm, is_new);
+    }
+
     /// Most important alarm, which a click acknowledges.
     pub(super) fn alarm_box(&mut self, c: &mut Canvas, radar: &mut Scanner) {
-        let raised = radar.alarms.raised();
-        if raised != std::mem::replace(&mut self.arpa.heard, raised) && self.arpa.buzzer {
-            crate::sound::buzz();
-        }
-
         let r = area(1196.0, 343.0, 1487.0, 384.0);
         let clicks = c.react("ALARMS", r, Keys::Both);
         let pending = radar.alarms.pending();

@@ -20,6 +20,7 @@ cargo run --release
 | V, C, R | Vue extérieure, écran de conduite ou radar en grand |
 | I | Instructeur : exercices, carte, météo et pannes |
 | D | Deux écrans : ouvre ou ferme la deuxième fenêtre |
+| S | Coupe ou remet le son |
 | J | Jumelles, dans la vue extérieure |
 | ↑ ↓ | Télégraphe machine |
 | ← → | Barre, par pas de 5° |
@@ -50,6 +51,20 @@ Le bouton **2 écrans** (touche D) ouvre le radar dans une deuxième fenêtre, s
 écran s'il y en a un ; la vue extérieure et la conduite restent dans la première. La
 barre du bas de chaque fenêtre permet de changer ce qu'elle montre. Les touches
 fonctionnent dans les deux fenêtres.
+
+### Sons
+
+Tous les sons sont calculés par le programme ; le bouton **Son**, en bas, règle le volume.
+
+- La machine suit les tours, le vent, la mer et la pluie suivent la météo ; tout est
+  plus fort depuis un aileron
+- Les autres navires donnent leurs signaux de brume (règle 35) sous 2 milles de
+  visibilité, un ou deux coups brefs quand ils viennent sur tribord ou sur bâbord, et
+  cinq coups brefs s'ils doutent de votre manœuvre (règle 34)
+- Leur sifflet vient du bon côté, faiblit avec la distance et met le temps qu'il faut
+  pour arriver, environ 5 secondes par mille
+- Les alarmes insistent jusqu'à ce qu'on les acquitte. Celles du radar se coupent par
+  un clic droit sur la case ALARMS, celles du navire avec **Buzzer Off**
 
 ### Exercices
 

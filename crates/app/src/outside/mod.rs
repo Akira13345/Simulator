@@ -32,6 +32,8 @@ pub use gpu::install;
 const CONTRAST_LEFT: f64 = 3.912;
 /// Size of the pattern of foam, repeated over the sea.
 const PATCH: f64 = 4096.0;
+/// Width of the readings in the bar, in points.
+const READINGS: f32 = 270.0;
 /// Part of the sky covered by clouds.
 const CLOUDS: f32 = 0.42;
 
@@ -166,7 +168,10 @@ impl OutsideView {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.toggle_value(&mut self.conditions, "Conditions");
-                ui.label(RichText::new(readings(world)).monospace());
+                // The conning display gives them too.
+                if ui.available_width() > READINGS {
+                    ui.label(RichText::new(readings(world)).monospace());
+                }
             });
         });
         ui.add_space(3.0);

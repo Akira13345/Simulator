@@ -2,15 +2,13 @@
 
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 use sim::signals::{Colour, OwnSignals, ShapeKind};
-use sim::{Lamp, World};
+use sim::whistle::pitch;
+use sim::{Lamp, SoundSignal, World};
 
 use super::Playing;
 use super::board::{Board, INK, SHADE, Tone, WINDOW, area};
-use crate::sound::{Horn, Note};
+use crate::sound::{Horn, Note, notes};
 
-/// Long and short blasts, in seconds (rule 32).
-const LONG: Note = Note::Whistle(5.0);
-const SHORT: Note = Note::Whistle(1.0);
 /// Longest signal given by hand.
 const HELD: f64 = 20.0;
 
@@ -21,8 +19,6 @@ struct Pattern {
     help: &'static str,
     /// Long blasts, then short ones.
     blasts: (usize, usize),
-    /// Seconds between two signals.
-    period: f64,
 }
 
 const PATTERNS: [Pattern; 5] = [
@@ -30,32 +26,27 @@ const PATTERNS: [Pattern; 5] = [
         name: "Fog: one long",
         help: "Règle 35 a : à propulsion mécanique, avec de l'erre",
         blasts: (1, 0),
-        period: 120.0,
     },
     Pattern {
         name: "Fog: two long",
         help: "Règle 35 b : en route mais stoppé et sans erre",
         blasts: (2, 0),
-        period: 120.0,
     },
     Pattern {
         name: "Fog: one long, two short",
         help: "Règle 35 c : non maître, manœuvre restreinte, handicapé par le tirant d'eau, \
                voile, pêche, remorqueur",
         blasts: (1, 2),
-        period: 120.0,
     },
     Pattern {
         name: "Fog: one long, three short",
         help: "Règle 35 e : navire remorqué",
         blasts: (1, 3),
-        period: 120.0,
     },
     Pattern {
         name: "Fog: one long, four short",
         help: "Règle 35 k : bateau-pilote en service, avec de l'erre",
         blasts: (1, 4),
-        period: 120.0,
     },
 ];
 
@@ -68,46 +59,15 @@ enum Automatic {
 }
 
 impl Automatic {
-    fn period(self) -> f64 {
-        match self {
-            Self::Fog(i) => PATTERNS[i].period,
-            Self::AtAnchor | Self::Aground => 60.0,
-        }
-    }
-
-    /// `long` ships also sound a gong aft, right after the bell.
-    fn notes(self, long: bool) -> Vec<Note> {
-        let rapid = |note: Note, seconds: f64| {
-            let stroke = if note == Note::Gong { 1.0 } else { 0.5 };
-            vec![note; (seconds / stroke) as usize]
-        };
-        let strokes = [Note::Bell, Note::Silence(0.7)].repeat(3);
-        let anchored = || {
-            let mut notes = rapid(Note::Bell, 5.0);
-            if long {
-                notes.extend(rapid(Note::Gong, 5.0));
-            }
-            notes
-        };
+    /// The longer ships also sound a gong aft, right after the bell.
+    fn signal(self, gong: bool) -> SoundSignal {
         match self {
             Self::Fog(i) => {
                 let (long, short) = PATTERNS[i].blasts;
-                // About two seconds after a long blast, one after a short one.
-                let mut notes = [LONG, Note::Silence(2.0)].repeat(long);
-                notes.extend([SHORT, Note::Silence(1.0)].repeat(short));
-                notes
+                SoundSignal::Blasts { long, short }
             }
-            Self::AtAnchor => anchored(),
-            // Three strokes before and after the bell.
-            Self::Aground => {
-                let mut notes = strokes.clone();
-                notes.extend(rapid(Note::Bell, 5.0));
-                notes.extend(&strokes);
-                if long {
-                    notes.extend(rapid(Note::Gong, 5.0));
-                }
-                notes
-            }
+            Self::AtAnchor => SoundSignal::Bell { gong },
+            Self::Aground => SoundSignal::Aground { gong },
         }
     }
 }
@@ -124,15 +84,6 @@ pub struct Signals {
     tested: Option<Vec<Lamp>>,
 }
 
-/// Longer ships have a deeper whistle (annex III).
-fn pitch(length: f64) -> f64 {
-    match length {
-        l if l >= 200.0 => 120.0,
-        l if l >= 75.0 => 210.0,
-        _ => 400.0,
-    }
-}
-
 impl Signals {
     /// Gives the automatic signals in time.
     pub fn sound(&mut self, world: &World, playing: Playing) {
@@ -142,12 +93,12 @@ impl Signals {
         if playing.paused || world.time() < self.next {
             return;
         }
-        self.next = world.time() + automatic.period();
+        let length = world.own.particulars().length;
+        let signal = automatic.signal(length >= 100.0);
+        self.next = world.time() + signal.period();
         // Played faster, the exercise would make the signals overlap.
         if !self.horn.is_busy() {
-            let length = world.own.particulars().length;
-            self.horn
-                .play(&automatic.notes(length >= 100.0), pitch(length));
+            self.horn.play(&notes(signal), pitch(length));
         }
     }
 
@@ -461,29 +412,22 @@ fn shape(b: &Board, at: Pos2, size: f32, kind: ShapeKind) {
 mod tests {
     use super::*;
 
-    fn seconds(notes: &[Note]) -> f64 {
-        notes
-            .iter()
-            .map(|note| match note {
-                Note::Whistle(s) | Note::Silence(s) => *s,
-                Note::Bell => 0.5,
-                Note::Gong => 1.0,
-            })
-            .sum()
+    fn seconds(signal: SoundSignal) -> f64 {
+        notes(signal).iter().map(|note| note.seconds()).sum()
     }
 
     #[test]
     fn signals_end_before_the_next_one() {
         let mut all = vec![Automatic::AtAnchor, Automatic::Aground];
         all.extend((0..PATTERNS.len()).map(Automatic::Fog));
-        for signal in all {
-            assert!(seconds(&signal.notes(true)) < signal.period() / 2.0);
+        for signal in all.into_iter().map(|automatic| automatic.signal(true)) {
+            assert!(seconds(signal) < signal.period() / 2.0);
         }
     }
 
     #[test]
     fn a_bell_rings_for_five_seconds_at_anchor() {
-        assert_eq!(seconds(&Automatic::AtAnchor.notes(false)), 5.0);
-        assert_eq!(seconds(&Automatic::AtAnchor.notes(true)), 10.0);
+        assert_eq!(seconds(Automatic::AtAnchor.signal(false)), 5.0);
+        assert_eq!(seconds(Automatic::AtAnchor.signal(true)), 10.0);
     }
 }

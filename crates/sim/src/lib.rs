@@ -22,6 +22,7 @@ pub mod ship;
 pub mod signals;
 pub mod sun;
 pub mod target;
+pub mod whistle;
 pub mod world;
 
 pub use area::{Area, AreaKind};
@@ -36,4 +37,5 @@ pub use ship::{EngineOrder, OwnShip, ShipModel, SteeringMode};
 pub use signals::{Condition, Lamp, OwnSignals};
 pub use sun::Sun;
 pub use target::{Plan, Target, VesselKind};
+pub use whistle::SoundSignal;
 pub use world::World;

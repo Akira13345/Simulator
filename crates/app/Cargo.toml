@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+cpal = "0.18.2"
 bytemuck = { version = "1", features = ["derive"] }
 radar = { path = "../radar" }
 sim = { path = "../sim" }

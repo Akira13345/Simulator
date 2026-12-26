@@ -1,5 +1,7 @@
 //! Second window, to spread the instruments over two monitors.
 
+use std::time::Duration;
+
 use eframe::egui::{
     Align, CentralPanel, Context, Frame, Layout, Panel, Rect, Ui, Vec2, ViewportBuilder,
     ViewportClass, ViewportCommand, ViewportId, pos2, vec2,
@@ -10,6 +12,8 @@ use crate::simulator::{Screen, Simulator};
 
 /// Room left on the monitor for the menu bar and the title of the window.
 const TITLE: f32 = 60.0;
+/// Time between two pictures when the main window is covered.
+const PACE: Duration = Duration::from_millis(16);
 /// Size of the window when it has no monitor of its own.
 const SIZE: Vec2 = vec2(960.0, 720.0);
 
@@ -118,6 +122,15 @@ impl Simulator {
                 self.shortcuts(Window::Second, ui);
             }
             self.second_ui(ui);
+            // The main window usually sets the pace of both, but it gets no
+            // picture while something covers it.
+            let is_covered = ui.input(|i| {
+                let main = i.raw.viewports.get(&ViewportId::ROOT);
+                main.and_then(|window| window.visible()) == Some(false)
+            });
+            if is_covered && !self.paused {
+                ui.ctx().request_repaint_after(PACE);
+            }
             if ui.input(|i| i.viewport().close_requested()) && class == ViewportClass::Immediate {
                 self.second.screen = None;
             }
@@ -201,6 +214,26 @@ mod tests {
         h.key_press(Key::D);
         h.run();
         assert_eq!(h.state().second.screen, Some(Screen::Radar));
+    }
+
+    #[test]
+    fn the_bar_fits_in_the_smallest_window() {
+        let mut h = harness(strait());
+        h.set_size(vec2(960.0, 640.0));
+        h.run();
+        screenshot(&mut h, "small");
+        let left = h.get_by_label("Exercice").rect();
+        let right = h.get_by_label("Son").rect();
+        assert!(left.right() < right.left(), "{left:?} {right:?}");
+        h.get_by_label("Son").click();
+        h.run();
+        screenshot(&mut h, "volume");
+        h.get_by_label("Couper le son").click();
+        h.run();
+        assert!(h.state().sounds.muted);
+        h.key_press(Key::S);
+        h.run();
+        assert!(!h.state().sounds.muted);
     }
 
     #[test]

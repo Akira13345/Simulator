@@ -34,7 +34,7 @@ impl Dice {
     }
 }
 
-const KEYS: [Key; 11] = [
+const KEYS: [Key; 12] = [
     Key::Enter,
     Key::Escape,
     Key::Backspace,
@@ -46,6 +46,7 @@ const KEYS: [Key; 11] = [
     Key::A,
     Key::X,
     Key::D,
+    Key::S,
 ];
 
 fn play(seed: u64, steps: usize, log: &mut Vec<String>) {

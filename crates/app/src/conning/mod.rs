@@ -29,6 +29,8 @@ use info_card::InfoCard;
 use log::Log;
 use signals::Signals;
 
+pub use compass::relative_wind;
+
 /// Part of the display where the panels appear.
 const PANEL: Rect = area(0.0, 278.0, 738.0, 712.0);
 
@@ -93,7 +95,7 @@ pub struct Playing {
 impl Conning {
     /// Watches the alarms and gives the sound signals, whatever the screen.
     pub fn update(&mut self, world: &World, playing: Playing) {
-        self.alarms.watch(world, &self.log);
+        self.alarms.watch(world, &self.log, playing);
         self.signals.sound(world, playing);
     }
 

@@ -3,9 +3,10 @@
 use eframe::egui::pos2;
 use sim::World;
 
+use super::Playing;
 use super::board::{Board, Tone, area};
 use super::log::Log;
-use crate::sound;
+use crate::sound::{Alarm, Buzzer};
 
 /// Causes watched by the ship.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,11 +53,15 @@ const CAUSES: [(&str, &str, Cause); 6] = [
 ];
 
 /// Alarms given from the bridge.
-const CALLS: [(&str, &str); 4] = [
-    ("General Alarm", "Alarme générale"),
-    ("Life Boat Alarm", "Embarcations de sauvetage"),
-    ("Fire Alarm", "Incendie"),
-    ("MOB Alarm", "Homme à la mer"),
+const CALLS: [(&str, &str, Alarm); 4] = [
+    ("General Alarm", "Alarme générale", Alarm::Abandon),
+    (
+        "Life Boat Alarm",
+        "Embarcations de sauvetage",
+        Alarm::Abandon,
+    ),
+    ("Fire Alarm", "Incendie", Alarm::Fire),
+    ("MOB Alarm", "Homme à la mer", Alarm::ManOverboard),
 ];
 
 #[derive(Debug, Default)]
@@ -66,10 +71,12 @@ pub struct Alarms {
     calls: [bool; CALLS.len()],
     buzzer_off: bool,
     testing: bool,
+    ship: Buzzer,
+    crew: Buzzer,
 }
 
 impl Alarms {
-    pub fn watch(&mut self, world: &World, log: &Log) {
+    pub fn watch(&mut self, world: &World, log: &Log, playing: Playing) {
         let own = &world.own;
         let pumps = own.working_pumps().iter().filter(|&&runs| runs).count();
         let mut is_new = false;
@@ -86,13 +93,20 @@ impl Alarms {
             *active = now;
             *acknowledged &= now;
         }
-        if is_new && !self.buzzer_off {
-            sound::buzz();
+        if playing.paused {
+            return;
         }
+        let calls = CALLS.iter().zip(self.calls);
+        let mut given = calls.filter(|(_, given)| *given).map(|(call, _)| call.2);
+        let call = given.next().filter(|_| !self.buzzer_off);
+        self.crew.update(call, false);
+        let own = self.is_calling() && !self.buzzer_off;
+        self.ship.update(own.then_some(Alarm::Ship), is_new);
     }
 
     /// Forgets the alarms, but not the choice about the buzzer.
     pub fn restart(&mut self) {
+        self.crew.stop_call();
         *self = Self {
             buzzer_off: self.buzzer_off,
             ..Self::default()
@@ -121,15 +135,14 @@ impl Alarms {
             }
         }
         b.caption(pos2(550.0, 300.0), "Given from the bridge");
-        for (i, (name, help)) in CALLS.into_iter().enumerate() {
+        for (i, (name, help, _)) in CALLS.into_iter().enumerate() {
             let top = 316.0 + 48.0 * i as f32;
             let r = area(410.0, top, 690.0, top + 38.0);
             let lit = self.testing || self.calls[i];
             if b.button(name, help, r, (name, Tone::Red, lit)) {
                 self.calls[i] = !self.calls[i];
-                if self.calls[i] && !self.buzzer_off {
-                    sound::buzz();
-                }
+                // The next one starts at once.
+                self.crew.stop_call();
             }
         }
 
@@ -146,6 +159,7 @@ impl Alarms {
         let face = ("Buzzer Off", Tone::Grey, self.buzzer_off);
         if b.button("Buzzer Off", "Couper le son des alarmes", r, face) {
             self.buzzer_off = !self.buzzer_off;
+            self.crew.stop_call();
         }
         let r = area(500.0, 628.0, 650.0, 676.0);
         let help = "Essai des lampes, tant qu'on appuie";

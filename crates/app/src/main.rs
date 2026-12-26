@@ -20,7 +20,7 @@ mod split;
 mod testing;
 mod windows;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use simulator::Simulator;
@@ -30,19 +30,26 @@ const HIDDEN_PACE: Duration = Duration::from_millis(33);
 
 struct App {
     simulator: Simulator,
+    /// When the last picture was drawn.
+    last: Instant,
+    /// Keeps the loudspeakers open.
+    _sound: Option<sound::Output>,
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let elapsed = ui.input(|i| i.stable_dt);
-        self.simulator.advance(f64::from(elapsed));
+        // Both windows can ask for a picture: only a clock tells how much time
+        // has really passed.
+        let now = Instant::now();
+        let elapsed = now - std::mem::replace(&mut self.last, now);
+        self.simulator.advance(elapsed.as_secs_f64());
         self.simulator.ui(ui);
         let monitor = || windows::free_monitor(frame);
         self.simulator.second_window(ui.ctx(), monitor);
         if !self.simulator.paused {
             // The screen sets the pace, except when the window is hidden: then
             // nothing waits, and pictures nobody sees would follow in a rush.
-            let hurried = ui.input(|i| i.unstable_dt) < 0.004;
+            let hurried = elapsed < Duration::from_millis(4);
             let pause = if hurried { HIDDEN_PACE } else { Duration::ZERO };
             ui.ctx().request_repaint_after(pause);
         }
@@ -70,6 +77,8 @@ fn main() -> eframe::Result {
             }
             Ok(Box::new(App {
                 simulator: Simulator::default(),
+                last: Instant::now(),
+                _sound: sound::start(),
             }))
         }),
     )

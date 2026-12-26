@@ -1,6 +1,6 @@
 //! Bar shown under every screen: which screen, and how the exercise plays.
 
-use eframe::egui::{Align, ComboBox, Layout, Panel, Ui};
+use eframe::egui::{Align, ComboBox, Layout, Panel, Slider, Ui};
 use sim::ShipModel;
 
 use crate::format;
@@ -18,6 +18,8 @@ const SCREENS: [(Screen, &str, &str); 5] = [
 
 /// Width taken by the position and what follows it.
 const ROOM: f32 = 600.0;
+/// Under this width the bar leaves out what can wait.
+const NARROW: f32 = 1180.0;
 
 pub fn show(sim: &mut Simulator, ui: &mut Ui) {
     Panel::bottom("session").show(ui, |ui| contents(sim, ui));
@@ -25,6 +27,7 @@ pub fn show(sim: &mut Simulator, ui: &mut Ui) {
 
 fn contents(sim: &mut Simulator, ui: &mut Ui) {
     ui.add_space(4.0);
+    let is_narrow = ui.available_width() < NARROW;
     ui.horizontal(|ui| {
         for (screen, name, key) in SCREENS {
             let button = ui
@@ -46,8 +49,15 @@ fn contents(sim: &mut Simulator, ui: &mut Ui) {
         if ui.button(label).clicked() {
             sim.paused = !sim.paused;
         }
-        for rate in RATES {
-            ui.selectable_value(&mut sim.rate, rate, format!("×{rate}"));
+        if is_narrow {
+            ComboBox::from_id_salt("rate")
+                .width(48.0)
+                .selected_text(format!("×{}", sim.rate))
+                .show_ui(ui, |ui| rates(sim, ui))
+                .response
+                .on_hover_text("Vitesse de l'exercice");
+        } else {
+            rates(sim, ui);
         }
         ui.separator();
         ui.toggle_value(&mut sim.debrief.open, "Exercice")
@@ -66,6 +76,10 @@ fn contents(sim: &mut Simulator, ui: &mut Ui) {
             if ui.button("Recommencer").clicked() {
                 sim.restart(current);
             }
+            sound(sim, ui);
+            if is_narrow {
+                return;
+            }
             ComboBox::from_id_salt("own ship")
                 .selected_text(model_name(current))
                 .show_ui(ui, |ui| {
@@ -81,4 +95,30 @@ fn contents(sim: &mut Simulator, ui: &mut Ui) {
         });
     });
     ui.add_space(4.0);
+}
+
+fn rates(sim: &mut Simulator, ui: &mut Ui) {
+    for rate in RATES {
+        ui.selectable_value(&mut sim.rate, rate, format!("×{rate}"));
+    }
+}
+
+/// Volume, behind a button.
+fn sound(sim: &mut Simulator, ui: &mut Ui) {
+    let sounds = &mut sim.sounds;
+    let label = if sounds.muted { "Son coupé" } else { "Son" };
+    ui.menu_button(label, |ui| {
+        let title = ui.label("Volume").id;
+        let mut percent = 100.0 * sounds.volume;
+        let slider = Slider::new(&mut percent, 0.0..=100.0);
+        let slider = ui.add(slider.fixed_decimals(0).show_value(false));
+        ui.monospace(format!("{percent:.0} %"));
+        if slider.labelled_by(title).changed() {
+            sounds.volume = percent / 100.0;
+            sounds.muted = false;
+        }
+        ui.checkbox(&mut sounds.muted, "Couper le son");
+    })
+    .response
+    .on_hover_text("Touche S : couper ou remettre le son");
 }
