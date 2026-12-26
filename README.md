@@ -96,6 +96,12 @@ Le projet avance par étapes, suivies dans les
 [issues](https://github.com/Akira13345/Simulator/issues).
 Le détail est dans le [cahier des charges](docs/CAHIER_DES_CHARGES.md).
 
+## Données
+
+La côte, les bouées et le dispositif de séparation du Pas-de-Calais viennent
+d'OpenStreetMap : © les contributeurs d'[OpenStreetMap](https://www.openstreetmap.org/copyright),
+licence ODbL. Détails dans [crates/sim/data](crates/sim/data/README.md).
+
 ## Contribuer
 
 Voir [CONTRIBUTING.md](CONTRIBUTING.md).

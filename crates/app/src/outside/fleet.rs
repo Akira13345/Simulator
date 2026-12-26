@@ -29,6 +29,10 @@ pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
     let mine = solid(place, eye.deck, PAINTS[0], wake);
     let mut fleet = Fleet {
         solids: vec![(Model::Own(own.model()), mine)],
+        land: world.area.map(|area| {
+            let place = from_eye(eye, Vec2::ZERO);
+            (area, solid(place, Axes::level(0.0), PAINTS[0], [0.0; 4]))
+        }),
         ..Fleet::default()
     };
     for target in &world.targets {

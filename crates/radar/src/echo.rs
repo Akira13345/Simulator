@@ -7,6 +7,7 @@
 use sim::geo::{NM, wrap_pi};
 use sim::{Vec2, VesselKind, World};
 
+use crate::land;
 use crate::settings::Band;
 
 /// Radar horizon in nautical miles for a height of one metre.
@@ -26,6 +27,8 @@ pub(crate) struct Reflector {
     pub height: f64,
     /// Radar cross-section per square metre facing the antenna.
     pub reflectivity: f64,
+    /// Height hidden by the land in front of it.
+    pub hidden: f64,
 }
 
 /// Where the antenna stands and how it looks.
@@ -63,6 +66,7 @@ pub(crate) fn reflectors(world: &World) -> Vec<Reflector> {
                 beam,
                 height: target.kind.height(),
                 reflectivity: reflectivity(target.kind),
+                hidden: 0.0,
             }
         })
         .collect()
@@ -87,6 +91,18 @@ struct Shadow {
     half_width: f64,
     range: f64,
     height: f64,
+}
+
+/// Echo points of everything around, the land excepted.
+pub(crate) fn world_points(world: &World, antenna: &Antenna) -> Vec<EchoPoint> {
+    let mut reflectors = reflectors(world);
+    if let Some(area) = world.area {
+        reflectors.retain_mut(|r| {
+            r.hidden = land::hidden_by_land(area, antenna, r.position);
+            r.hidden < r.height
+        });
+    }
+    echo_points(antenna, &reflectors)
 }
 
 /// Echo points of all reflectors as seen by the antenna.
@@ -125,7 +141,10 @@ pub(crate) fn echo_points(antenna: &Antenna, reflectors: &[Reflector]) -> Vec<Ec
                         && wrap_pi(bearing - s.bearing).abs() < s.half_width
                 })
                 .map(|(_, s)| antenna.height + (s.height - antenna.height) * range / s.range)
-                .fold(hidden_by_horizon(antenna.height, range), f64::max);
+                .fold(
+                    hidden_by_horizon(antenna.height, range).max(reflector.hidden),
+                    f64::max,
+                );
             let visible = 1.0 - hidden / reflector.height;
             if visible <= 0.0 {
                 return;
@@ -176,7 +195,7 @@ pub(crate) fn hidden_by_horizon(antenna_height: f64, range: f64) -> f64 {
 }
 
 /// Radar equation, as a signal to noise ratio.
-fn received(antenna: &Antenna, range: f64, height: f64, cross_section: f64) -> f64 {
+pub(crate) fn received(antenna: &Antenna, range: f64, height: f64, cross_section: f64) -> f64 {
     let miles = range / NM;
     // Far away, the direct wave and the one reflected by the sea cancel out
     // near the surface. Long waves suffer from this sooner.
@@ -203,6 +222,7 @@ mod tests {
             beam: 30.0,
             height: 30.0,
             reflectivity: 5.0,
+            hidden: 0.0,
         }
     }
 

@@ -7,6 +7,7 @@
 //! from true north.
 
 pub mod ais;
+pub mod area;
 pub mod autopilot;
 pub mod collision;
 pub mod compass;
@@ -22,6 +23,7 @@ pub mod sun;
 pub mod target;
 pub mod world;
 
+pub use area::{Area, AreaKind};
 pub use collision::Collision;
 pub use conduct::Conduct;
 pub use cpa::Approach;

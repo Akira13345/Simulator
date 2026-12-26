@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use sim::ais::Identity;
 use sim::geo::{KNOT, LatLon, LocalFrame, NM, wrap_pi};
 use sim::{
-    Condition, Conduct, EngineOrder, Environment, Faults, OwnShip, Plan, ShipModel, Shower, Target,
-    Vec2, VesselKind, World,
+    AreaKind, Condition, Conduct, EngineOrder, Environment, Faults, OwnShip, Plan, ShipModel,
+    Shower, Target, Vec2, VesselKind, World,
 };
 
 use super::{Exercise, light_up};
@@ -31,6 +31,9 @@ struct Document {
     briefing: String,
     #[serde(default)]
     answer: String,
+    /// Waters with their coast; the starting point must then be theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    area: Option<String>,
     latitude: f64,
     longitude: f64,
     day: f64,
@@ -162,6 +165,7 @@ pub fn write(exercise: &Exercise) -> String {
         title: exercise.title.clone(),
         briefing: exercise.briefing.clone(),
         answer: exercise.answer.clone(),
+        area: world.area.map(|area| format!("{:?}", area.kind)),
         latitude: rounded(start.lat),
         longitude: rounded(start.lon),
         day: world.day,
@@ -249,10 +253,24 @@ fn read_ship(number: usize, ship: &Ship) -> Result<Target, String> {
 /// Exercise described by the text of a file, or what is wrong with it.
 pub fn read(text: &str) -> Result<Exercise, String> {
     let d: Document = toml::from_str(text).map_err(|e| e.message().to_owned())?;
-    let frame = LocalFrame::new(LatLon {
+    let start = LatLon {
         lat: within(d.latitude, -75.0..=75.0)?,
         lon: within(d.longitude, -180.0..=180.0)?,
-    });
+    };
+    let area = match &d.area {
+        Some(name) => Some(named(&AreaKind::ALL, name)?.area()),
+        None => None,
+    };
+    if let Some(area) = area
+        && area.frame.to_local(start).length() > 100.0
+    {
+        let origin = area.frame.to_geo(Vec2::ZERO);
+        let (lat, lon) = (origin.lat, origin.lon);
+        return Err(format!(
+            "cette zone impose latitude = {lat} et longitude = {lon}"
+        ));
+    }
+    let frame = LocalFrame::new(start);
     let mut own = OwnShip::new(
         named(&ShipModel::ALL, &d.own.ship)?,
         place(d.own.east, d.own.north)?,
@@ -268,7 +286,10 @@ pub fn read(text: &str) -> Result<Exercise, String> {
         noise: d.faults.noise,
         ais: d.faults.ais,
     };
-    let mut world = World::new(frame, own);
+    let mut world = match area {
+        Some(area) => World::within(area, own),
+        None => World::new(frame, own),
+    };
     world.day = within(d.day, 0.0..=366.0)?;
     world.start_time = within(d.hour, 0.0..=24.0)? * 3600.0;
     world.environment = Environment {
@@ -382,6 +403,20 @@ mod tests {
         assert!(hours < 1.0, "the clock goes on");
         let moved = back.world.own.position() - exercise.world.own.position();
         assert!(moved.length() < 0.5);
+    }
+
+    #[test]
+    fn the_coast_is_kept_in_a_file() {
+        let mut exercise = library::READY[0](ShipModel::Bulk);
+        assert!(!write(&exercise).contains("area"), "older versions read it");
+        let own = exercise.world.own.clone();
+        exercise.world = World::within(AreaKind::DoverStrait.area(), own);
+        let text = write(&exercise);
+        let back = read(&text).expect("it can be read");
+        assert_eq!(back.world.area.map(|a| a.kind), Some(AreaKind::DoverStrait));
+        let error = read(&text.replace("latitude = 51", "latitude = 50")).expect_err("moved");
+        assert!(error.contains("latitude = 51"), "{error}");
+        read(&text.replace("DoverStrait", "Atlantis")).expect_err("unknown");
     }
 
     #[test]
