@@ -4,6 +4,7 @@ mod conning;
 mod debrief;
 #[cfg(test)]
 mod dover_tests;
+mod ecdis;
 mod exercise;
 mod format;
 mod instructor;
@@ -11,7 +12,10 @@ mod land;
 #[cfg(test)]
 mod monkey;
 mod outside;
+#[cfg(test)]
+mod passage_tests;
 mod radar_screen;
+mod sea_chart;
 mod session_bar;
 mod simulator;
 mod sound;

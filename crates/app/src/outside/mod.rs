@@ -174,8 +174,15 @@ impl OutsideView {
             if button.clicked() {
                 self.camera.take_binoculars(!self.camera.binoculars());
             }
+            // Beside the chart, a small window leaves no room for the name.
+            let name = if ui.available_width() > 90.0 {
+                "Conditions"
+            } else {
+                "…"
+            };
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.toggle_value(&mut self.conditions, "Conditions");
+                ui.toggle_value(&mut self.conditions, name)
+                    .on_hover_text("Conditions de l'exercice");
                 // The conning display gives them too.
                 if ui.available_width() > READINGS {
                     ui.label(RichText::new(readings(world)).monospace());

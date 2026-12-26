@@ -1,19 +1,16 @@
 //! Chart of the instructor, north up, where ships are placed with the mouse.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use eframe::egui::{
-    Align2, Color32, CursorIcon, FontId, Mesh, Painter, Panel, PointerButton, Pos2, Rect, Response,
-    Sense, Shape, Stroke, Ui, vec2,
+    Align2, Color32, CursorIcon, FontId, Painter, Panel, PointerButton, Pos2, Rect, Response,
+    Sense, Stroke, Ui, vec2,
 };
 use sim::ais::Identity;
 use sim::geo::{KNOT, NM};
-use sim::{
-    Approach, Area, AreaKind, Conduct, Mark, MarkKind, Plan, Target, Vec2, VesselKind, World,
-};
+use sim::{Approach, Conduct, Plan, Target, Vec2, VesselKind, World};
 
-use crate::land::{self, CREDIT};
+use crate::sea_chart::{Colours, LandCache, VECTOR_TIME, View, text};
 
 use super::Selection;
 use super::ship::free_number;
@@ -22,10 +19,6 @@ use super::table::{DANGER, is_dangerous, miles, minutes};
 /// Limits of the scale, in nautical miles from the centre to the nearest side.
 const CLOSEST: f64 = 0.5;
 const WIDEST: f64 = 48.0;
-/// Speed vectors show the distance run in this many seconds.
-const VECTOR_TIME: f64 = 360.0;
-/// Smallest drawn length of a ship, in points.
-const SMALLEST_SHIP: f32 = 14.0;
 /// How close to something a click must be, in points.
 const REACH: f32 = 14.0;
 /// Longest wait shown for a closest approach, in seconds.
@@ -34,19 +27,13 @@ const LONGEST_WAIT: f64 = 3600.0;
 /// Ships added on a collision course arrive within this time, if they can.
 const SOON: f64 = 20.0 * 60.0;
 
-/// Smallest distance drawn between two points of the coast, in points.
-const COAST_DETAIL: f32 = 1.5;
-/// Distance between two arrows along a traffic lane, in metres.
-const ARROWS: f64 = 4.0 * NM;
-
-/// Points in a nautical mile above which the marks, then their names, are drawn.
-const MARKS_FROM: f32 = 9.0;
-const NAMES_FROM: f32 = 55.0;
-
-const LAND: Color32 = Color32::from_rgb(92, 84, 58);
-const COAST: Color32 = Color32::from_rgb(190, 174, 122);
-const LANES: Color32 = Color32::from_rgb(178, 92, 178);
-const SEA: Color32 = Color32::from_rgb(10, 30, 48);
+const COLOURS: Colours = Colours {
+    sea: Color32::from_rgb(10, 30, 48),
+    land: Color32::from_rgb(92, 84, 58),
+    coast: Color32::from_rgb(190, 174, 122),
+    lanes: Color32::from_rgb(178, 92, 178),
+    text: TEXT,
+};
 const GRID: Color32 = Color32::from_rgb(44, 74, 98);
 const TEXT: Color32 = Color32::from_rgb(150, 178, 198);
 const OWN: Color32 = Color32::from_rgb(240, 240, 240);
@@ -73,8 +60,7 @@ pub struct Chart {
     /// Place where the menu was opened, and what is there.
     menu: (Vec2, Option<Grab>),
     tracks: bool,
-    /// Triangles of the land last drawn.
-    land: Option<(AreaKind, Vec<[Vec2; 3]>)>,
+    land: LandCache,
 }
 
 impl Default for Chart {
@@ -86,7 +72,7 @@ impl Default for Chart {
             route: None,
             menu: (Vec2::ZERO, None),
             tracks: true,
-            land: None,
+            land: LandCache::default(),
         }
     }
 }
@@ -127,14 +113,6 @@ impl Chart {
             }
         });
         view = self.view(world, rect);
-        if let Some(area) = world.area
-            && self
-                .land
-                .as_ref()
-                .is_none_or(|(kind, _)| *kind != area.kind)
-        {
-            self.land = Some((area.kind, land::triangles(area, 4)));
-        }
         self.draw(world, chosen.unwrap_or(selection), &view, &painter);
         chosen
     }
@@ -144,6 +122,7 @@ impl Chart {
             rect,
             origin: self.centre.unwrap_or(world.own.position()),
             points_per_metre: rect.width().min(rect.height()) / 2.0 / (self.range * NM) as f32,
+            colours: &COLOURS,
         }
     }
 
@@ -304,20 +283,9 @@ impl Chart {
         chosen
     }
 
-    fn draw(&self, world: &World, selection: Selection, view: &View, painter: &Painter) {
+    fn draw(&mut self, world: &World, selection: Selection, view: &View, painter: &Painter) {
         let rect = view.rect;
-        painter.rect_filled(rect, 0.0, SEA);
-        if let (Some(area), Some((_, land))) = (world.area, &self.land) {
-            view.land(painter, area, land);
-            view.marks(painter, area);
-            painter.text(
-                rect.right_bottom() + vec2(-10.0, -8.0),
-                Align2::RIGHT_BOTTOM,
-                CREDIT,
-                FontId::proportional(12.0),
-                TEXT,
-            );
-        }
+        self.land.draw(world, view, painter);
         let own = &world.own;
 
         // Rings around own ship.
@@ -356,7 +324,8 @@ impl Chart {
                 TARGET
             };
             if let Plan::Route(points) = &target.plan {
-                view.route(painter, target.position(), points, is_chosen);
+                let colour = TARGET.gamma_multiply(if is_chosen { 1.0 } else { 0.5 });
+                view.route(painter, target.position(), points, colour);
             }
             let (length, beam) = target.kind.dimensions();
             let hull = (length, beam, target.heading());
@@ -384,6 +353,12 @@ impl Chart {
             }
         }
 
+        if let Some(route) = &world.route {
+            let mut points: VecDeque<Vec2> = route.points().iter().map(|p| p.place).collect();
+            if let Some(start) = points.pop_front() {
+                view.route(painter, start, &points, OWN);
+            }
+        }
         let p = own.particulars();
         let hull = (p.length, p.beam, own.heading());
         view.ship(painter, own.position(), own.velocity(), hull, OWN);
@@ -481,234 +456,4 @@ fn ring_step(range: f64) -> f64 {
         .into_iter()
         .find(|step| range / step < 4.0)
         .unwrap_or(24.0)
-}
-
-fn text(painter: &Painter, at: Pos2, text: &str, size: f32, colour: Color32) {
-    painter.text(
-        at,
-        Align2::LEFT_TOP,
-        text,
-        FontId::proportional(size),
-        colour,
-    );
-}
-
-/// Colours of a mark, from the bottom to the top.
-fn mark_colours(mark: &Mark) -> [Color32; 3] {
-    const RED: Color32 = Color32::from_rgb(230, 60, 60);
-    const GREEN: Color32 = Color32::from_rgb(50, 190, 100);
-    const YELLOW: Color32 = Color32::from_rgb(250, 220, 60);
-    const DARK: Color32 = Color32::from_gray(20);
-    match mark.kind {
-        MarkKind::Port | MarkKind::LightVessel => [RED; 3],
-        MarkKind::Starboard => [GREEN; 3],
-        MarkKind::North => [YELLOW, YELLOW, DARK],
-        MarkKind::South => [DARK, DARK, YELLOW],
-        MarkKind::East => [DARK, YELLOW, DARK],
-        MarkKind::West => [YELLOW, DARK, YELLOW],
-        MarkKind::IsolatedDanger => [DARK, RED, DARK],
-        MarkKind::SafeWater => [RED, Color32::WHITE, RED],
-        MarkKind::Special => [YELLOW; 3],
-        MarkKind::Lighthouse | MarkKind::Beacon => [Color32::WHITE; 3],
-    }
-}
-
-/// Placement of the local plane on the screen.
-struct View {
-    rect: Rect,
-    origin: Vec2,
-    points_per_metre: f32,
-}
-
-impl View {
-    fn to_screen(&self, p: Vec2) -> Pos2 {
-        let d = p - self.origin;
-        self.rect.center() + vec2(d.x as f32, -d.y as f32) * self.points_per_metre
-    }
-
-    fn to_sea(&self, p: Pos2) -> Vec2 {
-        let d = p - self.rect.center();
-        let metres = 1.0 / f64::from(self.points_per_metre);
-        self.origin + Vec2::new(f64::from(d.x), -f64::from(d.y)) * metres
-    }
-
-    /// Whether something between two corners may be on the screen.
-    fn shows(&self, places: &[Pos2]) -> bool {
-        Rect::from_points(places).intersects(self.rect)
-    }
-
-    fn land(&self, painter: &Painter, area: &Area, triangles: &[[Vec2; 3]]) {
-        let mut mesh = Mesh::default();
-        for triangle in triangles {
-            let corners = triangle.map(|p| self.to_screen(p));
-            if self.shows(&corners) {
-                let first = mesh.vertices.len() as u32;
-                for corner in corners {
-                    mesh.colored_vertex(corner, LAND);
-                }
-                mesh.add_triangle(first, first + 1, first + 2);
-            }
-        }
-        painter.add(Shape::Mesh(Arc::new(mesh)));
-
-        let coast = Stroke::new(1.0, COAST);
-        for outline in &area.land {
-            let mut line = Vec::new();
-            let mut last = outline[outline.len() - 1];
-            for &point in outline {
-                if area.is_limit(last, point) {
-                    self.line(painter, std::mem::take(&mut line), coast);
-                }
-                line.push(self.to_screen(point));
-                last = point;
-            }
-            if !area.is_limit(last, outline[0]) {
-                line.push(self.to_screen(outline[0]));
-            }
-            self.line(painter, line, coast);
-        }
-        let on_screen = |line: &Vec<Vec2>| line.iter().map(|&p| self.to_screen(p)).collect();
-        for wall in &area.walls {
-            self.line(painter, on_screen(wall), Stroke::new(1.5, COAST));
-        }
-
-        let thin = Stroke::new(1.0, LANES);
-        for zone in &area.zones {
-            self.line(painter, on_screen(zone), thin);
-        }
-        for boundary in &area.boundaries {
-            let line: Vec<Pos2> = on_screen(boundary);
-            if self.shows(&line) {
-                painter.extend(Shape::dashed_line(&line, thin, 8.0, 5.0));
-            }
-        }
-        for lane in &area.lanes {
-            for leg in lane.windows(2) {
-                let (length, bearing) = ((leg[1] - leg[0]).length(), (leg[1] - leg[0]).bearing());
-                let count = (length / ARROWS).ceil();
-                for i in 0..count as usize {
-                    let at = leg[0] + (leg[1] - leg[0]) * ((i as f64 + 0.5) / count);
-                    self.arrow(painter, at, bearing);
-                }
-            }
-        }
-    }
-
-    /// Buoys and lights, in their own colours.
-    fn marks(&self, painter: &Painter, area: &Area) {
-        let scale = self.points_per_metre * NM as f32;
-        if scale < MARKS_FROM {
-            return;
-        }
-        for mark in &area.marks {
-            let at = self.to_screen(mark.position);
-            if !self.rect.expand(20.0).contains(at) {
-                continue;
-            }
-            let whole = Rect::from_center_size(at, vec2(6.0, 8.0));
-            painter.rect_filled(whole, 0.0, Color32::from_gray(130));
-            for (i, colour) in mark_colours(mark).into_iter().enumerate() {
-                let band =
-                    Rect::from_center_size(at + vec2(0.0, 2.0 - 2.0 * i as f32), vec2(4.0, 2.0));
-                painter.rect_filled(band, 0.0, colour);
-            }
-            if scale > NAMES_FROM {
-                text(painter, at + vec2(6.0, -6.0), &mark.name, 10.0, TEXT);
-            }
-        }
-    }
-
-    /// Line without the details too small to be seen.
-    fn line(&self, painter: &Painter, mut points: Vec<Pos2>, stroke: Stroke) {
-        if points.len() < 2 || !self.shows(&points) {
-            return;
-        }
-        let end = points[points.len() - 1];
-        let mut last = points[0];
-        let mut is_first = true;
-        points.retain(|&point| {
-            let kept = is_first || point.distance(last) > COAST_DETAIL;
-            is_first = false;
-            if kept {
-                last = point;
-            }
-            kept
-        });
-        points.push(end);
-        painter.add(Shape::line(points, stroke));
-    }
-
-    /// Direction of the traffic.
-    fn arrow(&self, painter: &Painter, at: Vec2, bearing: f64) {
-        let at = self.to_screen(at);
-        if self.rect.expand(30.0).contains(at) {
-            let along = vec2(bearing.sin() as f32, -bearing.cos() as f32);
-            let start = at - along * 18.0;
-            painter.arrow(start, along * 36.0, Stroke::new(1.5, LANES));
-        }
-    }
-
-    fn track(&self, painter: &Painter, passed: &[Vec2], now: Vec2, colour: Color32) {
-        let line = passed.iter().chain([&now]).map(|&p| self.to_screen(p));
-        let stroke = Stroke::new(1.0, colour.gamma_multiply(0.5));
-        painter.add(Shape::line(line.collect(), stroke));
-    }
-
-    fn route(&self, painter: &Painter, from: Vec2, points: &VecDeque<Vec2>, is_chosen: bool) {
-        let line = [&from]
-            .into_iter()
-            .chain(points)
-            .map(|&p| self.to_screen(p));
-        let colour = TARGET.gamma_multiply(if is_chosen { 1.0 } else { 0.5 });
-        let stroke = Stroke::new(1.0, colour);
-        painter.extend(Shape::dashed_line(
-            &line.collect::<Vec<_>>(),
-            stroke,
-            6.0,
-            5.0,
-        ));
-        for &point in points {
-            painter.circle_stroke(self.to_screen(point), 5.0, Stroke::new(1.5, colour));
-        }
-    }
-
-    /// Hull outline and speed vector; `hull` is length, beam and heading.
-    fn ship(
-        &self,
-        painter: &Painter,
-        position: Vec2,
-        velocity: Vec2,
-        hull: (f64, f64, f64),
-        color: Color32,
-    ) {
-        let (length, beam, heading) = hull;
-        let at = self.to_screen(position);
-        painter.line_segment(
-            [at, self.to_screen(position + velocity * VECTOR_TIME)],
-            Stroke::new(1.0, color),
-        );
-
-        let drawn = (length as f32 * self.points_per_metre).max(SMALLEST_SHIP);
-        // Tiny symbols are drawn wider than the real hull to stay readable.
-        let width = (beam as f32 * self.points_per_metre)
-            .max(drawn * 0.14)
-            .max(5.0);
-        let (sin, cos) = (heading as f32).sin_cos();
-        let point = |ahead: f32, right: f32| {
-            let (a, r) = (ahead * drawn, right * width);
-            at + vec2(a * sin + r * cos, -a * cos + r * sin)
-        };
-        let outline = vec![
-            point(0.5, 0.0),
-            point(0.3, 0.5),
-            point(-0.5, 0.5),
-            point(-0.5, -0.5),
-            point(0.3, -0.5),
-        ];
-        painter.add(Shape::convex_polygon(
-            outline,
-            color.gamma_multiply(0.35),
-            Stroke::new(1.5, color),
-        ));
-    }
 }

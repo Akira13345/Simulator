@@ -43,6 +43,21 @@ impl Default for Library {
     }
 }
 
+/// Whether the other ships will give way during a passage.
+fn traffic_choice(exercise: &mut Exercise, ui: &mut Ui) {
+    let before = exercise.is_lawful();
+    let mut is_lawful = before;
+    ui.strong("Les autres navires");
+    ui.radio_value(&mut is_lawful, true, "Respectent le RIPAM")
+        .on_hover_text("Ils s'écartent quand la règle le demande, et tiennent leur route sinon");
+    ui.radio_value(&mut is_lawful, false, "Ne respectent pas le RIPAM")
+        .on_hover_text("Ils s'évitent entre eux, mais ne s'écartent jamais de vous");
+    if is_lawful != before {
+        exercise.set_lawful(is_lawful);
+    }
+    ui.add_space(4.0);
+}
+
 impl Library {
     pub fn new(folder: PathBuf) -> Self {
         Self {
@@ -59,7 +74,6 @@ impl Library {
 
     pub fn show(&mut self, world: &World, current: &Exercise, ui: &mut Ui) -> Option<Request> {
         ui.add_space(6.0);
-        ui.strong("Exercices prêts");
         let mut picked = None;
         let height = (ui.available_height() - 330.0).max(120.0);
         ScrollArea::vertical()
@@ -98,17 +112,19 @@ impl Library {
                 picked = Some(choice);
             }
         };
+        // The person's own come first, or they would be below the edge.
+        if !self.saved.is_empty() {
+            ui.strong("Mes exercices");
+            for path in &self.saved {
+                row(ui, Choice::Saved(path.clone()), &file::name(path));
+            }
+            ui.add_space(4.0);
+        }
+        ui.strong("Exercices prêts");
         for (i, ready) in library::READY.into_iter().enumerate() {
             row(ui, Choice::Ready(i), &ready(world.own.model()).title);
         }
         row(ui, Choice::Surprise, "Exercice surprise");
-        if !self.saved.is_empty() {
-            ui.add_space(4.0);
-            ui.strong("Mes exercices");
-        }
-        for path in &self.saved {
-            row(ui, Choice::Saved(path.clone()), &file::name(path));
-        }
         picked
     }
 
@@ -137,9 +153,16 @@ impl Library {
             None => false,
         };
         if !is_current {
-            self.preview = Some(self.open(world));
+            let was_unlawful = matches!(&self.preview, Some(Ok(before)) if !before.is_lawful());
+            let mut opened = self.open(world);
+            if let Ok(exercise) = &mut opened
+                && was_unlawful
+            {
+                exercise.set_lawful(false);
+            }
+            self.preview = Some(opened);
         }
-        let exercise = match self.preview.as_ref()? {
+        let exercise = match self.preview.as_mut()? {
             Ok(exercise) => exercise,
             Err(reason) => {
                 let text = format!("Ce fichier ne peut pas être lu : {reason}");
@@ -153,6 +176,9 @@ impl Library {
             ui.label(&exercise.briefing);
         }
         ui.add_space(4.0);
+        if exercise.world.route.is_some() {
+            traffic_choice(exercise, ui);
+        }
         let mut play = None;
         ui.horizontal(|ui| {
             let start = Button::new("Commencer").fill(ui.visuals().selection.bg_fill);

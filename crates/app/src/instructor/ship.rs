@@ -213,13 +213,20 @@ pub fn target(world: &mut World, index: usize, ui: &mut Ui) -> bool {
         }
     }
     let mut obeys = target.conduct == Conduct::Rules;
-    ui.checkbox(&mut obeys, "Respecte les règles de barre")
-        .on_hover_text("Sinon, il garde sa route quoi qu'il arrive");
-    target.conduct = if obeys {
-        Conduct::Rules
-    } else {
-        Conduct::Passive
-    };
+    let obeys_changed = ui
+        .checkbox(&mut obeys, "Respecte les règles de barre")
+        .on_hover_text("Sinon, il garde sa route quoi qu'il arrive")
+        .changed();
+    if obeys_changed {
+        target.conduct = if obeys {
+            Conduct::Rules
+        } else {
+            Conduct::Passive
+        };
+    }
+    if target.conduct == Conduct::Careless {
+        ui.weak("Il évite les autres navires, mais jamais vous.");
+    }
     let mut speaks = target.ais.is_some();
     if ui.checkbox(&mut speaks, "Transpondeur AIS").changed() {
         target.ais = speaks.then(|| {

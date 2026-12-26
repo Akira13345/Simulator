@@ -7,6 +7,7 @@ use radar::Scanner;
 
 use crate::conning::{Conning, Playing};
 use crate::debrief::{After, Debrief};
+use crate::ecdis::Ecdis;
 use crate::exercise::{Exercise, Ready, file, library};
 use crate::instructor::{Instructor, Request};
 use crate::outside::OutsideView;
@@ -30,6 +31,8 @@ pub enum Screen {
     Outside,
     Conning,
     Radar,
+    /// Electronic chart.
+    Chart,
     Instructor,
 }
 
@@ -41,6 +44,7 @@ pub struct Simulator {
     pub radar_screen: RadarScreen,
     pub outside: OutsideView,
     pub conning: Conning,
+    pub ecdis: Ecdis,
     pub sounds: Sounds,
     pub split: Split,
     pub world: World,
@@ -64,6 +68,7 @@ impl Default for Simulator {
             radar_screen: RadarScreen::default(),
             outside: OutsideView::default(),
             conning: Conning::default(),
+            ecdis: Ecdis::default(),
             sounds: Sounds::default(),
             split: Split::default(),
             world: exercise.world.clone(),
@@ -77,9 +82,12 @@ impl Default for Simulator {
     }
 }
 
-/// Number of accidents since the start.
-fn accidents(world: &World) -> u8 {
-    u8::from(world.collision().is_some()) + u8::from(world.aground().is_some())
+/// Number of accidents since the start, and of arrivals.
+fn events(world: &World) -> u8 {
+    let has_arrived = world.route.as_ref().is_some_and(|r| r.arrived().is_some());
+    u8::from(world.collision().is_some())
+        + u8::from(world.aground().is_some())
+        + u8::from(has_arrived)
 }
 
 impl Simulator {
@@ -87,11 +95,11 @@ impl Simulator {
     pub fn advance(&mut self, elapsed: f64) {
         if !self.paused {
             self.remember_start();
-            let before = accidents(&self.world);
+            let before = events(&self.world);
             self.world
                 .advance(elapsed.min(LONGEST_FRAME) * f64::from(self.rate));
             // Time to understand what happened.
-            self.paused = accidents(&self.world) > before;
+            self.paused = events(&self.world) > before;
         }
         self.radar.update(&self.world);
         let playing = self.playing();
@@ -133,6 +141,7 @@ impl Simulator {
         self.world = self.exercise.world.clone();
         self.radar.restart();
         self.conning.restart();
+        self.ecdis.restart();
         self.sounds.restart();
         self.debrief.restart();
     }
@@ -175,13 +184,17 @@ impl Simulator {
     pub fn show(&mut self, screen: Screen, ui: &mut egui::Ui) {
         match screen {
             Screen::Bridge => {
-                for (screen, place) in self.split.places(ui, self.second.screen) {
+                for (screen, place) in {
+                    let has_route = self.world.route.is_some();
+                    self.split.places(ui, self.second.screen, has_route)
+                } {
                     let space = UiBuilder::new().max_rect(place).id_salt(screen);
                     let mut part = ui.new_child(space);
                     part.set_clip_rect(place.intersect(ui.clip_rect()));
                     self.show(screen, &mut part);
                 }
             }
+            Screen::Chart => self.ecdis.show(&self.world, ui),
             Screen::Outside => self.outside.show(&mut self.world, self.rate, ui),
             Screen::Conning => {
                 let playing = self.playing();
@@ -222,6 +235,7 @@ impl Simulator {
             (Key::V, Screen::Outside),
             (Key::C, Screen::Conning),
             (Key::R, Screen::Radar),
+            (Key::E, Screen::Chart),
             (Key::I, Screen::Instructor),
         ] {
             if pressed(key) {

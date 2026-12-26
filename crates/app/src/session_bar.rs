@@ -9,11 +9,12 @@ use crate::simulator::{RATES, Screen, Simulator};
 use crate::sound::ENABLED;
 use crate::windows::Window;
 
-const SCREENS: [(Screen, &str, &str); 5] = [
+const SCREENS: [(Screen, &str, &str); 6] = [
     (Screen::Bridge, "Passerelle", "B"),
     (Screen::Outside, "Vue", "V"),
     (Screen::Conning, "Conduite", "C"),
     (Screen::Radar, "Radar", "R"),
+    (Screen::Chart, "ECDIS", "E"),
     (Screen::Instructor, "Instructeur", "I"),
 ];
 

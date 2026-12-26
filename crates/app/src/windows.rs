@@ -17,10 +17,11 @@ const PACE: Duration = Duration::from_millis(16);
 /// Size of the window when it has no monitor of its own.
 const SIZE: Vec2 = vec2(960.0, 720.0);
 
-const SCREENS: [(Screen, &str, &str); 4] = [
+const SCREENS: [(Screen, &str, &str); 5] = [
     (Screen::Outside, "Vue", "V"),
     (Screen::Radar, "Radar", "R"),
     (Screen::Conning, "Conduite", "C"),
+    (Screen::Chart, "ECDIS", "E"),
     (Screen::Instructor, "Instructeur", "I"),
 ];
 
@@ -255,6 +256,7 @@ mod tests {
             Screen::Outside,
             Screen::Conning,
             Screen::Radar,
+            Screen::Chart,
             Screen::Instructor,
         ];
         let mut sim = Simulator::default();

@@ -4,7 +4,7 @@ pub mod file;
 pub mod library;
 mod strait;
 
-use sim::{Lamp, OwnShip, ShipModel, World};
+use sim::{Conduct, Lamp, OwnShip, ShipModel, World};
 
 /// Makes a built-in exercise for the ship under command.
 pub type Ready = fn(ShipModel) -> Exercise;
@@ -21,6 +21,23 @@ pub struct Exercise {
 }
 
 impl Exercise {
+    /// Whether the other ships know how to give way to own ship.
+    pub fn is_lawful(&self) -> bool {
+        let targets = &self.world.targets;
+        targets.iter().all(|t| t.conduct != Conduct::Careless)
+    }
+
+    /// Makes all the ships follow the rules, or forget own ship.
+    pub fn set_lawful(&mut self, is_lawful: bool) {
+        for target in &mut self.world.targets {
+            target.conduct = if is_lawful {
+                Conduct::Rules
+            } else {
+                Conduct::Careless
+            };
+        }
+    }
+
     /// Same situation with another ship under command.
     pub fn with_ship(mut self, model: ShipModel) -> Self {
         let own = &self.world.own;

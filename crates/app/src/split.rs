@@ -1,6 +1,7 @@
 //! Window shared by the outside view, the radar and the conning display.
 //!
-//! The view runs along the top, above the two consoles, like on a bridge.
+//! The view runs along the top, above the two consoles, like on a bridge. The
+//! electronic chart joins it when there is a route to follow.
 
 use eframe::egui::{Color32, CursorIcon, Rect, Sense, Ui, WidgetInfo};
 
@@ -16,6 +17,8 @@ const LEAST: f32 = 0.2;
 pub struct Split {
     /// Height of the outside view.
     view: f32,
+    /// Width of the outside view, when the chart is beside it.
+    chart: f32,
     /// Width of the radar.
     radar: f32,
 }
@@ -23,7 +26,8 @@ pub struct Split {
 impl Default for Split {
     fn default() -> Self {
         Self {
-            view: 0.38,
+            view: 0.4,
+            chart: 0.58,
             radar: 0.5,
         }
     }
@@ -32,21 +36,43 @@ impl Default for Split {
 impl Split {
     /// Place of each screen, after moving the borders held by the mouse. The
     /// others share the space of the one shown `elsewhere`.
-    pub fn places(&mut self, ui: &mut Ui, elsewhere: Option<Screen>) -> Vec<(Screen, Rect)> {
+    pub fn places(
+        &mut self,
+        ui: &mut Ui,
+        elsewhere: Option<Screen>,
+        has_chart: bool,
+    ) -> Vec<(Screen, Rect)> {
         let all = ui.available_rect_before_wrap();
         ui.painter().rect_filled(all, 0.0, Color32::from_gray(44));
         let half = GAP / 2.0;
         let mut places = Vec::new();
 
         let mut consoles = all;
-        if elsewhere != Some(Screen::Outside) {
+        let mut top = vec![Screen::Outside];
+        if has_chart {
+            top.push(Screen::Chart);
+        }
+        top.retain(|&screen| elsewhere != Some(screen));
+        if !top.is_empty() {
             let y = all.top() + self.view * all.height();
             let border = Rect::from_x_y_ranges(all.x_range(), y - half..=y + half);
             if let Some(at) = pull(ui, "View border", border, CursorIcon::ResizeVertical) {
                 self.view = ((at.y - all.top()) / all.height()).clamp(LEAST, 1.0 - LEAST);
             }
             let y = all.top() + self.view * all.height();
-            places.push((Screen::Outside, all.with_max_y(y - half)));
+            let strip = all.with_max_y(y - half);
+            if let [left, right] = top[..] {
+                let x = all.left() + self.chart * all.width();
+                let border = Rect::from_x_y_ranges(x - half..=x + half, strip.y_range());
+                if let Some(at) = pull(ui, "Chart border", border, CursorIcon::ResizeHorizontal) {
+                    self.chart = ((at.x - all.left()) / all.width()).clamp(LEAST, 1.0 - LEAST);
+                }
+                let x = all.left() + self.chart * all.width();
+                places.push((left, strip.with_max_x(x - half)));
+                places.push((right, strip.with_min_x(x + half)));
+            } else {
+                places.extend(top.iter().map(|&screen| (screen, strip)));
+            }
             consoles.min.y = y + half;
         }
 

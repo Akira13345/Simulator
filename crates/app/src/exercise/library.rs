@@ -13,7 +13,7 @@ use sim::{
 use super::{Exercise, Ready, light_up, strait};
 
 /// The last ones have no planned danger.
-pub const READY: [Ready; 17] = [
+pub const READY: [Ready; 18] = [
     head_on,
     from_starboard,
     from_port,
@@ -29,6 +29,7 @@ pub const READY: [Ready; 17] = [
     strait::south_west_lane_at_night,
     strait::crossing_the_lanes,
     strait::fog_in_the_strait,
+    strait::passage,
     strait::free,
     open_sea,
 ];
@@ -618,7 +619,7 @@ mod tests {
 
     #[test]
     fn every_exercise_is_dangerous_at_once_but_can_be_solved() {
-        let exercises = &READY[..READY.len() - 2];
+        let exercises = &READY[..READY.len() - 3];
         std::thread::scope(|scope| {
             let halves = exercises.chunks(exercises.len().div_ceil(2));
             let shares = halves.flat_map(|half| ShipModel::ALL.map(|model| (model, half)));

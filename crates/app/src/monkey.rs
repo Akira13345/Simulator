@@ -52,11 +52,12 @@ const KEYS: [Key; 12] = [
 fn play(seed: u64, steps: usize, log: &mut Vec<String>) {
     let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     // The keys mostly stay on one screen.
-    let (screen, own_keys) = match seed % 5 {
+    let (screen, own_keys) = match seed % 6 {
         0 => (Screen::Outside, [Key::V, Key::J]),
         1 => (Screen::Radar, [Key::R, Key::R]),
         2 => (Screen::Conning, [Key::C, Key::C]),
         3 => (Screen::Instructor, [Key::I, Key::I]),
+        4 => (Screen::Chart, [Key::E, Key::E]),
         _ => (Screen::Bridge, [Key::B, Key::J]),
     };
     let keys = [&KEYS[..], &own_keys].concat();
