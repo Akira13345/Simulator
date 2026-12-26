@@ -18,6 +18,7 @@ mod sound;
 mod split;
 #[cfg(test)]
 mod testing;
+mod windows;
 
 use std::time::Duration;
 
@@ -32,10 +33,12 @@ struct App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let elapsed = ui.input(|i| i.stable_dt);
         self.simulator.advance(f64::from(elapsed));
         self.simulator.ui(ui);
+        let monitor = || windows::free_monitor(frame);
+        self.simulator.second_window(ui.ctx(), monitor);
         if !self.simulator.paused {
             // The screen sets the pace, except when the window is hidden: then
             // nothing waits, and pictures nobody sees would follow in a rush.

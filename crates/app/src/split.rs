@@ -2,7 +2,7 @@
 //!
 //! The view runs along the top, above the two consoles, like on a bridge.
 
-use eframe::egui::{Color32, CursorIcon, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
+use eframe::egui::{Color32, CursorIcon, Rect, Sense, Ui, WidgetInfo};
 
 use crate::simulator::Screen;
 
@@ -30,44 +30,45 @@ impl Default for Split {
 }
 
 impl Split {
-    /// Place of each screen, after moving the borders held by the mouse.
-    pub fn places(&mut self, ui: &mut Ui) -> [(Screen, Rect); 3] {
+    /// Place of each screen, after moving the borders held by the mouse. The
+    /// others share the space of the one shown `elsewhere`.
+    pub fn places(&mut self, ui: &mut Ui, elsewhere: Option<Screen>) -> Vec<(Screen, Rect)> {
         let all = ui.available_rect_before_wrap();
         ui.painter().rect_filled(all, 0.0, Color32::from_gray(44));
+        let half = GAP / 2.0;
+        let mut places = Vec::new();
 
-        let y = all.top() + self.view * all.height();
-        let border = Rect::from_x_y_ranges(all.x_range(), y - GAP / 2.0..=y + GAP / 2.0);
-        if let Some(at) = pull(ui, "View border", border, CursorIcon::ResizeVertical) {
-            self.view = (at.y - all.top()) / all.height();
+        let mut consoles = all;
+        if elsewhere != Some(Screen::Outside) {
+            let y = all.top() + self.view * all.height();
+            let border = Rect::from_x_y_ranges(all.x_range(), y - half..=y + half);
+            if let Some(at) = pull(ui, "View border", border, CursorIcon::ResizeVertical) {
+                self.view = ((at.y - all.top()) / all.height()).clamp(LEAST, 1.0 - LEAST);
+            }
+            let y = all.top() + self.view * all.height();
+            places.push((Screen::Outside, all.with_max_y(y - half)));
+            consoles.min.y = y + half;
+        }
+
+        let sides = [Screen::Radar, Screen::Conning];
+        if let Some(alone) = sides.iter().find(|&&side| elsewhere == Some(side)) {
+            places.extend(
+                sides
+                    .iter()
+                    .filter(|side| *side != alone)
+                    .map(|&s| (s, consoles)),
+            );
+            return places;
         }
         let x = all.left() + self.radar * all.width();
-        let border = Rect::from_x_y_ranges(x - GAP / 2.0..=x + GAP / 2.0, y..=all.bottom());
+        let border = Rect::from_x_y_ranges(x - half..=x + half, consoles.y_range());
         if let Some(at) = pull(ui, "Radar border", border, CursorIcon::ResizeHorizontal) {
-            self.radar = (at.x - all.left()) / all.width();
+            self.radar = ((at.x - all.left()) / all.width()).clamp(LEAST, 1.0 - LEAST);
         }
-        for part in [&mut self.view, &mut self.radar] {
-            *part = part.clamp(LEAST, 1.0 - LEAST);
-        }
-
-        let corner = all.min + vec2(self.radar * all.width(), self.view * all.height());
-        let half = GAP / 2.0;
-        [
-            (
-                Screen::Outside,
-                Rect::from_min_max(all.min, pos2(all.right(), corner.y - half)),
-            ),
-            (
-                Screen::Radar,
-                Rect::from_min_max(
-                    pos2(all.left(), corner.y + half),
-                    pos2(corner.x - half, all.bottom()),
-                ),
-            ),
-            (
-                Screen::Conning,
-                Rect::from_min_max(corner + vec2(half, half), all.max),
-            ),
-        ]
+        let x = all.left() + self.radar * all.width();
+        places.push((Screen::Radar, consoles.with_max_x(x - half)));
+        places.push((Screen::Conning, consoles.with_min_x(x + half)));
+        places
     }
 }
 
