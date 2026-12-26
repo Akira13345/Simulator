@@ -3,16 +3,18 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{Button, RichText, ScrollArea, TextEdit, Ui};
-use sim::World;
+use sim::{AreaKind, World};
 
 use super::Request;
-use crate::exercise::{Exercise, file, library};
+use crate::exercise::{Exercise, chart_name, file, library};
 
 /// Exercise picked in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Choice {
     Ready(usize),
     Surprise,
+    /// An empty chart.
+    Blank,
     Saved(PathBuf),
 }
 
@@ -24,6 +26,8 @@ pub struct Library {
     preview: Option<Result<Exercise, String>>,
     /// Number of surprises drawn since the start.
     draws: u64,
+    /// Chart of a new exercise.
+    area: Option<AreaKind>,
     title: String,
     /// What happened to the latest file.
     message: String,
@@ -66,6 +70,7 @@ impl Library {
             choice: Choice::Ready(0),
             preview: None,
             draws: 0,
+            area: None,
             title: String::new(),
             message: String::new(),
             doomed: None,
@@ -112,6 +117,8 @@ impl Library {
                 picked = Some(choice);
             }
         };
+        row(ui, Choice::Blank, "Nouvel exercice");
+        ui.add_space(4.0);
         // The person's own come first, or they would be below the edge.
         if !self.saved.is_empty() {
             ui.strong("Mes exercices");
@@ -139,6 +146,7 @@ impl Library {
                     .map_or(0, |t| t.as_millis() as u64);
                 Ok(library::surprise(model, now + self.draws))
             }
+            Choice::Blank => Ok(library::blank(self.area, model)),
             Choice::Saved(path) => file::load(path),
         }
     }
@@ -176,7 +184,21 @@ impl Library {
             ui.label(&exercise.briefing);
         }
         ui.add_space(4.0);
-        if exercise.world.route.is_some() {
+        if self.choice == Choice::Blank {
+            ui.label(
+                "Une carte vide, avec votre navire. «\u{a0}Préparer\u{a0}», puis clic droit sur la carte.",
+            );
+            ui.strong("Carte");
+            let before = self.area;
+            for area in std::iter::once(None).chain(AreaKind::ALL.map(Some)) {
+                ui.radio_value(&mut self.area, area, chart_name(area));
+            }
+            if self.area != before {
+                self.preview = None;
+                return None;
+            }
+            ui.add_space(4.0);
+        } else if exercise.world.route.is_some() {
             traffic_choice(exercise, ui);
         }
         let mut play = None;

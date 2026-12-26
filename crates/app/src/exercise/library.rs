@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 use sim::ais::Identity;
 use sim::geo::{KNOT, LatLon, LocalFrame, NM, wrap_tau};
 use sim::{
-    Condition, Conduct, EngineOrder, Environment, OwnShip, Plan, ShipModel, Shower, Target, Vec2,
-    VesselKind, World,
+    AreaKind, Condition, Conduct, EngineOrder, Environment, OwnShip, Plan, ShipModel, Shower,
+    Target, Vec2, VesselKind, World,
 };
 
 use super::{Exercise, Ready, light_up, strait};
@@ -500,6 +500,21 @@ fn has_room(world: &World) -> bool {
 /// Open sea west of Brittany, with one target for each kind of encounter, a
 /// fresh south-westerly breeze and a shower to port. The fisherman has switched
 /// his transponder off.
+/// Nothing but own ship on a chart, to make another exercise.
+pub fn blank(area: Option<AreaKind>, model: ShipModel) -> Exercise {
+    let mut world = match area {
+        None => Scene::new(model, 0.0, EngineOrder::HalfAhead, 10.0).world,
+        Some(AreaKind::DoverStrait) => strait::blank(model),
+    };
+    light_up(&mut world);
+    Exercise {
+        title: "Nouvel exercice".to_owned(),
+        briefing: String::new(),
+        answer: String::new(),
+        world,
+    }
+}
+
 pub fn open_sea(model: ShipModel) -> Exercise {
     let frame = LocalFrame::new(LatLon {
         lat: 48.0,

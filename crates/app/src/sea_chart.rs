@@ -114,6 +114,27 @@ impl View {
         Rect::from_points(places).intersects(self.rect)
     }
 
+    /// Part of a line that is on the screen.
+    pub fn clip(&self, [from, to]: [Pos2; 2]) -> Option<[Pos2; 2]> {
+        let (along, rect) = (to - from, self.rect.expand(8.0));
+        let (mut first, mut last) = (0f32, 1f32);
+        for (start, step, low, high) in [
+            (from.x, along.x, rect.left(), rect.right()),
+            (from.y, along.y, rect.top(), rect.bottom()),
+        ] {
+            if step.abs() < 1e-3 {
+                if start < low || start > high {
+                    return None;
+                }
+                continue;
+            }
+            let (a, b) = ((low - start) / step, (high - start) / step);
+            first = first.max(a.min(b));
+            last = last.min(a.max(b));
+        }
+        (first < last).then_some([from + along * first, from + along * last])
+    }
+
     pub fn land(&self, painter: &Painter, area: &Area, triangles: &[[Vec2; 3]]) {
         let mut mesh = Mesh::default();
         for triangle in triangles {

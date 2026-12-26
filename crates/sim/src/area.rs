@@ -192,6 +192,14 @@ impl Area {
         })
     }
 
+    /// Whether some land lies within a distance of a straight line.
+    pub fn is_leg_near_land(&self, from: Vec2, to: Vec2, reach: f64) -> bool {
+        // No land is narrower than these steps, once widened by the distance.
+        let count = ((to - from).length() / reach.max(CELL)).ceil().max(1.0);
+        (0..=count as usize)
+            .any(|i| self.is_near_land(from + (to - from) * (i as f64 / count), reach))
+    }
+
     /// Whether a hull is on the shore.
     pub fn touches(&self, hull: &Hull) -> bool {
         let ahead = Vec2::from_bearing(hull.heading, hull.length / 2.0);

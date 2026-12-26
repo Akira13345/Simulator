@@ -30,7 +30,7 @@ Une seule application, une touche par écran, et un mode écran partagé.
 1. **Vue extérieure**
 2. **Radar**
 3. **Conduite** (conning)
-4. **ECDIS** réduit : route, position, navires AIS, sans profondeurs
+4. **ECDIS** réduit : route à tracer et à suivre, position, navires AIS, sans profondeurs
 5. **Instructeur**
 
 ## 3. Radar (Élève p. 153-206)
@@ -128,7 +128,7 @@ avec couleurs, voyants et rythmes de feux. Phares, bateaux-feux et balises radar
 
 ## 7. Hors V1
 
-ECDIS complet (préparation de route, cartes officielles), réseau, amarrage, remorqueurs, ancres, glace, pêche, SAR et SART, VHF,
+ECDIS complet (cartes officielles, profondeurs), réseau, amarrage, remorqueurs, ancres, glace, pêche, SAR et SART, VHF,
 évaluation automatique, rejeu complet de l'exercice.
 
 ## 8. Objectifs de performance (à mesurer)

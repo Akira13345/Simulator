@@ -32,6 +32,7 @@ enum Tab {
     Ship,
     Weather,
     Faults,
+    Exercise,
 }
 
 /// What the instructor asked for.
@@ -60,7 +61,12 @@ impl Instructor {
         self.chart.follow();
     }
 
-    pub fn show(&mut self, world: &mut World, exercise: &Exercise, ui: &mut Ui) -> Option<Request> {
+    pub fn show(
+        &mut self,
+        world: &mut World,
+        exercise: &mut Exercise,
+        ui: &mut Ui,
+    ) -> Option<Request> {
         // The ship may have been removed, or another exercise loaded.
         let exists = match self.selection {
             Selection::Own => true,
@@ -81,7 +87,7 @@ impl Instructor {
         Panel::right("properties")
             .default_size(290.0)
             .size_range(260.0..=380.0)
-            .show(ui, |ui| self.properties(world, ui));
+            .show(ui, |ui| self.properties(world, exercise, ui));
         Panel::bottom("targets")
             .default_size(170.0)
             .size_range(70.0..=400.0)
@@ -107,13 +113,14 @@ impl Instructor {
         }
     }
 
-    fn properties(&mut self, world: &mut World, ui: &mut Ui) {
+    fn properties(&mut self, world: &mut World, exercise: &mut Exercise, ui: &mut Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             for (tab, name) in [
                 (Tab::Ship, "Navire"),
                 (Tab::Weather, "Météo"),
                 (Tab::Faults, "Pannes"),
+                (Tab::Exercise, "Consigne"),
             ] {
                 ui.selectable_value(&mut self.tab, tab, name);
             }
@@ -135,6 +142,7 @@ impl Instructor {
                 settings::showers(world, ui);
             }
             Tab::Faults => settings::faults(&mut world.own.faults, ui),
+            Tab::Exercise => settings::exercise(world, exercise, ui),
         });
     }
 }

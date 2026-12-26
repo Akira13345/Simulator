@@ -4,12 +4,13 @@
 
 use eframe::egui::{
     Align2, Button, Color32, FontId, Frame, Grid, Painter, Panel, PointerButton, Rect, Response,
-    RichText, Sense, Shape, Stroke, Ui, WidgetInfo, vec2,
+    RichText, ScrollArea, Sense, Shape, Stroke, Ui, WidgetInfo, vec2,
 };
 use sim::geo::{KNOT, NM};
 use sim::{Approach, Route, Target, Vec2, World};
 
 use crate::format;
+use crate::route_plan::{self, CORRIDOR, HELP, Planner};
 use crate::sea_chart::{Colours, LandCache, VECTOR_TIME, View, text};
 
 /// Limits of the scale, in nautical miles from the centre to the nearest side.
@@ -22,8 +23,6 @@ const REACH: f32 = 14.0;
 /// Width of the column of figures, left out of a chart too narrow.
 const FIGURES: f32 = 188.0;
 const NARROW: f32 = 420.0;
-/// Distance from the route shown on both sides, and that raises an alarm.
-const CORRIDOR: f64 = 0.5 * NM;
 /// A ship that will pass closer than this, and sooner, is shown in red.
 const DANGER_RANGE: f64 = 0.5 * NM;
 const DANGER_TIME: f64 = 12.0 * 60.0;
@@ -71,6 +70,8 @@ pub struct Ecdis {
     range: f64,
     /// Ship whose data are shown.
     chosen: Option<usize>,
+    /// Set while the route is being changed.
+    planner: Option<Planner>,
     land: LandCache,
 }
 
@@ -80,6 +81,7 @@ impl Default for Ecdis {
             centre: None,
             range: 3.0,
             chosen: None,
+            planner: None,
             land: LandCache::default(),
         }
     }
@@ -106,11 +108,16 @@ impl Ecdis {
     }
 
     #[cfg(test)]
+    pub fn edit_route(&mut self) {
+        self.planner = Some(Planner::default());
+    }
+
+    #[cfg(test)]
     pub fn has_chosen(&self) -> bool {
         self.chosen.is_some()
     }
 
-    pub fn show(&mut self, world: &World, ui: &mut Ui) {
+    pub fn show(&mut self, world: &mut World, ui: &mut Ui) {
         if self
             .chosen
             .is_some_and(|i| heard(world).all(|(h, _)| h != i))
@@ -121,20 +128,24 @@ impl Ecdis {
             Panel::right("figures")
                 .exact_size(FIGURES)
                 .resizable(false)
-                .show(ui, |ui| figures(world, ui));
+                .show(ui, |ui| {
+                    if self.planner.is_some() {
+                        plan(world, ui);
+                    } else {
+                        figures(world, ui);
+                    }
+                });
         }
         Frame::NONE.show(ui, |ui| self.chart(world, ui));
     }
 
-    fn chart(&mut self, world: &World, ui: &mut Ui) {
+    fn chart(&mut self, world: &mut World, ui: &mut Ui) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         response.widget_info(|| WidgetInfo::labeled(eframe::egui::Role::Image, true, "Chart"));
         let rect = response.rect;
         if rect.width() < 40.0 || rect.height() < 40.0 {
             return;
         }
-        // Buttons first, so that they take the clicks.
-        let corner = Rect::from_min_size(rect.min + vec2(6.0, 6.0), vec2(320.0, 24.0));
         let is_night = world.sun().altitude < -0.05;
         let (colours, ink) = if is_night {
             (&NIGHT, &NIGHT_INK)
@@ -144,8 +155,17 @@ impl Ecdis {
         self.mouse(world, rect, colours, &response);
         let view = self.view(world, rect, colours);
         self.draw(world, &view, ink, &painter);
+        if self.planner.is_some() {
+            let at = rect.center_bottom() + vec2(0.0, -28.0);
+            let font = FontId::proportional(13.0);
+            let line = painter.layout(HELP.to_owned(), font, Color32::WHITE, rect.width() - 30.0);
+            let place = Align2::CENTER_BOTTOM.anchor_size(at, line.size());
+            painter.rect_filled(place.expand(5.0), 3.0, Color32::from_black_alpha(190));
+            painter.galley(place.min, line, Color32::WHITE);
+        }
+        let corner = Rect::from_min_max(rect.min + vec2(6.0, 6.0), rect.max);
         ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(corner), |ui| {
-            ui.horizontal(|ui| self.buttons(world, rect, ui));
+            ui.horizontal_wrapped(|ui| self.buttons(world, rect, ui));
         });
     }
 
@@ -162,24 +182,41 @@ impl Ecdis {
         self.range = (self.range * factor).clamp(CLOSEST, WIDEST);
     }
 
-    fn buttons(&mut self, world: &World, rect: Rect, ui: &mut Ui) {
-        let mut button = |name: &str, help: &str| {
+    fn buttons(&mut self, world: &mut World, rect: Rect, ui: &mut Ui) {
+        let button = |ui: &mut Ui, name: &str, help: &str| {
             let button = ui.add(Button::new(name).small());
             button.on_hover_text(help).clicked()
         };
-        if button("Zoom in", "Agrandir (ou la molette)") {
+        if button(ui, "Zoom in", "Agrandir (ou la molette)") {
             self.zoom(1.0 / ZOOM);
         }
-        if button("Zoom out", "Réduire (ou la molette)") {
+        if button(ui, "Zoom out", "Réduire (ou la molette)") {
             self.zoom(ZOOM);
         }
-        if button("Own ship", "Garder mon navire au centre") {
+        if button(ui, "Own ship", "Garder mon navire au centre") {
             self.centre = None;
         }
         if let Some(route) = &world.route
-            && button("Whole route", "Voir toute la route")
+            && button(ui, "Whole route", "Voir toute la route")
         {
             self.fit(route, rect);
+        }
+        let name = if self.planner.is_some() {
+            "Done"
+        } else {
+            "Edit route"
+        };
+        if button(ui, name, "Tracer ou modifier la route à suivre") {
+            self.planner = match self.planner {
+                Some(_) => None,
+                None => Some(Planner::default()),
+            };
+        }
+        if self.planner.is_some()
+            && world.route.is_some()
+            && button(ui, "Clear route", "Effacer toute la route")
+        {
+            world.route = None;
         }
     }
 
@@ -201,12 +238,24 @@ impl Ecdis {
         self.range = across.max(along).clamp(CLOSEST, WIDEST);
     }
 
-    fn mouse(&mut self, world: &World, rect: Rect, colours: &'static Colours, response: &Response) {
+    fn mouse(
+        &mut self,
+        world: &mut World,
+        rect: Rect,
+        colours: &'static Colours,
+        response: &Response,
+    ) {
         if response.hovered() {
             let wheel = f64::from(response.ctx.input(|i| i.smooth_scroll_delta().y));
             self.zoom((-wheel / 300.0).exp());
         }
         let view = self.view(world, rect, colours);
+        if let Some(planner) = &mut self.planner {
+            if let Some(shift) = planner.mouse(world, &view, response) {
+                self.centre = Some(view.origin - shift);
+            }
+            return;
+        }
         if response.dragged_by(PointerButton::Primary) {
             let moved = response.drag_delta();
             let shift = Vec2::new(f64::from(moved.x), -f64::from(moved.y))
@@ -227,9 +276,7 @@ impl Ecdis {
 
     fn draw(&mut self, world: &World, view: &View, ink: &Ink, painter: &Painter) {
         self.land.draw(world, view, painter);
-        if let Some(route) = &world.route {
-            draw_route(route, view, ink, painter);
-        }
+        route_plan::draw(world, view, (ink.route, ink.danger), painter);
         let own = &world.own;
         view.track(painter, world.own_track(), own.position(), ink.own);
         for (i, target) in heard(world) {
@@ -292,36 +339,6 @@ impl Ecdis {
             FontId::proportional(12.0),
             view.colours.text,
         );
-    }
-}
-
-/// Legs with their courses, the corridor around them, and the waypoints.
-fn draw_route(route: &Route, view: &View, ink: &Ink, painter: &Painter) {
-    let points = route.points();
-    for (i, leg) in points.windows(2).enumerate() {
-        let (from, to) = (leg[0].place, leg[1].place);
-        let course = (to - from).bearing();
-        let is_present = i + 1 == route.next();
-        let line = [view.to_screen(from), view.to_screen(to)];
-        let width = if is_present { 3.0 } else { 1.8 };
-        painter.line_segment(line, Stroke::new(width, ink.route));
-        for side in [-1.0, 1.0] {
-            let aside = Vec2::from_bearing(course + side * std::f64::consts::FRAC_PI_2, CORRIDOR);
-            let line = [view.to_screen(from + aside), view.to_screen(to + aside)];
-            let thin = Stroke::new(1.0, ink.route.gamma_multiply(0.6));
-            painter.extend(Shape::dashed_line(&line, thin, 6.0, 5.0));
-        }
-        if line[0].distance(line[1]) > 90.0 {
-            let middle = line[0] + (line[1] - line[0]) * 0.5;
-            let degrees = course.to_degrees().round() as u32 % 360;
-            let label = format!("{degrees:03}°");
-            text(painter, middle + vec2(8.0, -16.0), &label, 13.0, ink.route);
-        }
-    }
-    for point in points {
-        let at = view.to_screen(point.place);
-        painter.circle_stroke(at, 6.0, Stroke::new(2.0, ink.route));
-        text(painter, at + vec2(9.0, 4.0), &point.name, 12.0, ink.route);
     }
 }
 
@@ -451,4 +468,54 @@ fn figures(world: &World, ui: &mut Ui) {
                 plain(eta),
             );
         });
+}
+
+/// Waypoints with the courses and distances between them, while planning.
+fn plan(world: &World, ui: &mut Ui) {
+    ui.add_space(2.0);
+    ui.strong("Route plan").on_hover_text("Points de la route");
+    let Some(route) = &world.route else {
+        ui.weak("No route")
+            .on_hover_text("Le premier clic sur la carte trace une route depuis votre navire");
+        return;
+    };
+    let alarm = ui.visuals().error_fg_color;
+    let mut near_land = Vec::new();
+    let height = (ui.available_height() - 110.0).max(60.0);
+    ScrollArea::vertical().max_height(height).show(ui, |ui| {
+        Grid::new("waypoints").spacing([8.0, 2.0]).show(ui, |ui| {
+            ui.label(RichText::new(&route.points()[0].name).strong());
+            ui.end_row();
+            for leg in route.points().windows(2) {
+                let offset = leg[1].place - leg[0].place;
+                let is_near = route_plan::is_unsafe(world.area, leg[0].place, leg[1].place);
+                let mut name = RichText::new(&leg[1].name).strong();
+                if is_near {
+                    name = name.color(alarm);
+                    near_land.push(leg[1].name.as_str());
+                }
+                ui.label(name);
+                ui.monospace(format::bearing(offset.bearing()));
+                ui.monospace(format!("{:.1}", offset.length() / NM));
+                ui.end_row();
+            }
+        });
+    });
+    ui.separator();
+    ui.monospace(format!("Total {:.1} NM", route.length() / NM))
+        .on_hover_text("Longueur de la route");
+    let speed = world.own.velocity().length();
+    if speed > 0.5 * KNOT {
+        let time = format::clock(route.length() / speed);
+        ui.monospace(format!("Time  {time}"))
+            .on_hover_text("Durée à la vitesse actuelle");
+    }
+    let help = "Vérification de la route : la terre doit rester à plus de 0,2 mille. \
+                Les profondeurs ne sont pas connues.";
+    if near_land.is_empty() {
+        ui.label("Check: no land").on_hover_text(help);
+    } else {
+        let text = format!("Check: land near leg to {}", near_land.join(", "));
+        ui.colored_label(alarm, text).on_hover_text(help);
+    }
 }

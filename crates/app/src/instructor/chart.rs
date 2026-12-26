@@ -3,13 +3,14 @@
 use std::collections::VecDeque;
 
 use eframe::egui::{
-    Align2, Color32, CursorIcon, FontId, Painter, Panel, PointerButton, Pos2, Rect, Response,
-    Sense, Stroke, Ui, vec2,
+    Align2, Color32, CursorIcon, FontId, Painter, Panel, PointerButton, Pos2, Rect, Response, Role,
+    Sense, Stroke, Ui, WidgetInfo, vec2,
 };
 use sim::ais::Identity;
 use sim::geo::{KNOT, NM};
 use sim::{Approach, Conduct, Plan, Target, Vec2, VesselKind, World};
 
+use crate::route_plan::{self, Planner};
 use crate::sea_chart::{Colours, LandCache, VECTOR_TIME, View, text};
 
 use super::Selection;
@@ -57,6 +58,8 @@ pub struct Chart {
     grab: Option<Grab>,
     /// Target whose route is being drawn.
     route: Option<usize>,
+    /// Set while the route of own ship is being drawn.
+    planner: Option<Planner>,
     /// Place where the menu was opened, and what is there.
     menu: (Vec2, Option<Grab>),
     tracks: bool,
@@ -70,6 +73,7 @@ impl Default for Chart {
             range: 7.0,
             grab: None,
             route: None,
+            planner: None,
             menu: (Vec2::ZERO, None),
             tracks: true,
             land: LandCache::default(),
@@ -82,6 +86,7 @@ impl Chart {
     pub fn follow(&mut self) {
         self.centre = None;
         self.route = None;
+        self.planner = None;
         self.grab = None;
     }
 
@@ -97,6 +102,7 @@ impl Chart {
         }
         Panel::top("tools").show(ui, |ui| self.tools(world, selection, ui));
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+        response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Carte de l'instructeur"));
         let rect = response.rect;
         if rect.width() < 40.0 || rect.height() < 40.0 {
             return None;
@@ -106,12 +112,19 @@ impl Chart {
             self.range = (self.range * (-wheel / 300.0).exp()).clamp(CLOSEST, WIDEST);
         }
         let mut view = self.view(world, rect);
-        let mut chosen = self.mouse(world, selection, &view, &response);
-        response.context_menu(|ui| {
-            if let Some(selection) = self.menu(world, ui) {
-                chosen = Some(selection);
+        let mut chosen = None;
+        if let Some(planner) = &mut self.planner {
+            if let Some(shift) = planner.mouse(world, &view, &response) {
+                self.centre = Some(view.origin - shift);
             }
-        });
+        } else {
+            chosen = self.mouse(world, selection, &view, &response);
+            response.context_menu(|ui| {
+                if let Some(selection) = self.menu(world, ui) {
+                    chosen = Some(selection);
+                }
+            });
+        }
         view = self.view(world, rect);
         self.draw(world, chosen.unwrap_or(selection), &view, &painter);
         chosen
@@ -143,6 +156,12 @@ impl Chart {
                 if ui.button("Terminer").clicked() {
                     self.route = None;
                 }
+            } else if self.planner.is_some() {
+                if ui.button("Terminer").clicked() {
+                    self.planner = None;
+                }
+                ui.label("Ma route").on_hover_text(route_plan::HELP);
+                ui.weak(route_plan::HELP);
             } else if let Selection::Target(i) = selection {
                 if ui
                     .button("Tracer une route")
@@ -152,6 +171,13 @@ impl Chart {
                     self.route = Some(i);
                 }
             } else {
+                if ui
+                    .button("Tracer ma route")
+                    .on_hover_text("Route à suivre par votre navire, montrée sur l'ECDIS")
+                    .clicked()
+                {
+                    self.planner = Some(Planner::default());
+                }
                 ui.weak("Clic droit : ajouter un navire");
             }
         });
@@ -251,6 +277,9 @@ impl Chart {
                 if ui.button("Tracer une route").clicked() {
                     self.route = Some(i);
                     chosen = Some(Selection::Target(i));
+                }
+                if ui.button("Dupliquer").clicked() {
+                    chosen = Some(duplicate(world, i));
                 }
                 if ui.button("Supprimer").clicked() {
                     world.targets.remove(i);
@@ -353,12 +382,7 @@ impl Chart {
             }
         }
 
-        if let Some(route) = &world.route {
-            let mut points: VecDeque<Vec2> = route.points().iter().map(|p| p.place).collect();
-            if let Some(start) = points.pop_front() {
-                view.route(painter, start, &points, OWN);
-            }
-        }
+        route_plan::draw(world, view, (OWN, DANGER), painter);
         let p = own.particulars();
         let hull = (p.length, p.beam, own.heading());
         view.ship(painter, own.position(), own.velocity(), hull, OWN);
@@ -406,6 +430,23 @@ fn add_ship(world: &mut World, place: Vec2, on_collision: bool) -> Selection {
         }
         target.settle();
     }
+    world.targets.push(target);
+    Selection::Target(count - 1)
+}
+
+/// Adds a ship like another one, half a mile to the east.
+fn duplicate(world: &mut World, index: usize) -> Selection {
+    let count = world.targets.len() + 1;
+    let model = &world.targets[index];
+    let place = model.position() + Vec2::new(0.5 * NM, 0.0);
+    let (plan, speed) = (model.plan.clone(), model.ordered_speed);
+    let mut target = Target::new(format!("Navire {count}"), model.kind, place, plan, speed)
+        .with_conduct(model.conduct);
+    if model.ais.is_some() {
+        target = target.with_ais(Identity::imaginary(free_number(&world.targets)));
+    }
+    target.set_condition(model.condition());
+    target.settle();
     world.targets.push(target);
     Selection::Target(count - 1)
 }

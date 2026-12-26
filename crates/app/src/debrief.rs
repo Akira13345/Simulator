@@ -22,8 +22,8 @@ pub struct Debrief {
     collision_seen: bool,
     /// Same for the stranding.
     aground_seen: bool,
-    /// Same for the arrival.
-    arrival_seen: bool,
+    /// Last arrival announced: the route can be made longer afterwards.
+    arrival_seen: Option<f64>,
 }
 
 /// What to do after an accident or an arrival.
@@ -38,7 +38,7 @@ impl Debrief {
     pub fn restart(&mut self) {
         self.collision_seen = false;
         self.aground_seen = false;
-        self.arrival_seen = false;
+        self.arrival_seen = None;
     }
 
     pub fn show(&mut self, world: &World, exercise: &Exercise, ctx: &Context) -> Option<After> {
@@ -90,16 +90,16 @@ impl Debrief {
         let collision = world.collision().filter(|_| !self.collision_seen);
         let aground = world.aground().filter(|_| !self.aground_seen);
         let arrival = world.route.as_ref().and_then(|route| route.arrived());
-        let arrival = arrival.filter(|_| !self.arrival_seen);
-        let (title, text, seen) = if let Some(collision) = collision {
+        let arrival = arrival.filter(|_| self.arrival_seen != arrival);
+        let (title, text) = if let Some(collision) = collision {
             let time = format::clock(collision.time);
             let text = format!("Vous avez abordé « {} » à {time}.", collision.name);
-            ("Abordage", text, &mut self.collision_seen)
+            ("Abordage", text)
         } else if let Some(time) = aground {
             let text = format!("Vous avez touché la côte à {}.", format::clock(time));
-            ("Échouement", text, &mut self.aground_seen)
+            ("Échouement", text)
         } else {
-            ("Arrivée", arrived(world, arrival?), &mut self.arrival_seen)
+            ("Arrivée", arrived(world, arrival?))
         };
         let mut after = None;
         Window::new(title)
@@ -122,7 +122,13 @@ impl Debrief {
                     }
                 });
             });
-        *seen = after.is_some();
+        if after.is_some() {
+            match title {
+                "Abordage" => self.collision_seen = true,
+                "Échouement" => self.aground_seen = true,
+                _ => self.arrival_seen = arrival,
+            }
+        }
         after
     }
 }

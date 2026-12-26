@@ -420,6 +420,11 @@ pub fn passage(model: ShipModel) -> Exercise {
 }
 
 /// The strait on an ordinary day, without any planned danger.
+/// The chart alone, in calm weather, to make another exercise.
+pub fn blank(model: ShipModel) -> World {
+    scene(model, (50.890, 1.440), 25.0, 11.0).world
+}
+
 pub fn free(model: ShipModel) -> Exercise {
     let scene = scene(model, (50.890, 1.440), 25.0, 11.0);
     with_traffic(scene).exercise(

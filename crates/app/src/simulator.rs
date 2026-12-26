@@ -194,7 +194,7 @@ impl Simulator {
                     self.show(screen, &mut part);
                 }
             }
-            Screen::Chart => self.ecdis.show(&self.world, ui),
+            Screen::Chart => self.ecdis.show(&mut self.world, ui),
             Screen::Outside => self.outside.show(&mut self.world, self.rate, ui),
             Screen::Conning => {
                 let playing = self.playing();
@@ -202,7 +202,10 @@ impl Simulator {
                 self.conning.show(&mut self.world, camera, playing, ui);
             }
             Screen::Instructor => {
-                let request = self.instructor.show(&mut self.world, &self.exercise, ui);
+                let request = {
+                    let exercise = &mut self.exercise;
+                    self.instructor.show(&mut self.world, exercise, ui)
+                };
                 if let Some(Request::Load {
                     exercise,
                     source,
