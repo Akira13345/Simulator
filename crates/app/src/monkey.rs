@@ -60,7 +60,8 @@ fn play(seed: u64, steps: usize, log: &mut Vec<String>) {
         _ => (Screen::Bridge, [Key::B, Key::J]),
     };
     let keys = [&KEYS[..], &own_keys].concat();
-    let exercise = READY[seed as usize % READY.len()](ShipModel::ALL[seed as usize % 3]);
+    let exercise =
+        READY[seed as usize % READY.len()](ShipModel::ALL[seed as usize % ShipModel::ALL.len()]);
     let mut h = harness(Simulator {
         screen,
         world: exercise.world.clone(),

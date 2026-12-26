@@ -21,6 +21,12 @@ pub fn kind_name(kind: VesselKind) -> &'static str {
         VesselKind::Fishing => "Pêcheur",
         VesselKind::Sailing => "Voilier",
         VesselKind::Tug => "Remorqueur",
+        VesselKind::Coaster => "Caboteur",
+        VesselKind::Vlcc => "Pétrolier géant",
+        VesselKind::Gas => "Méthanier",
+        VesselKind::Cruise => "Paquebot",
+        VesselKind::CarCarrier => "Roulier",
+        VesselKind::Supply => "Ravitailleur",
     }
 }
 

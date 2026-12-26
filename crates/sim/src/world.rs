@@ -231,7 +231,8 @@ impl World {
 mod tests {
     use super::*;
     use crate::geo::{KNOT, LatLon, NM, Vec2};
-    use crate::ship::{EngineOrder, ShipModel, SteeringMode};
+    use crate::particulars::ShipModel;
+    use crate::ship::{EngineOrder, SteeringMode};
     use crate::target::{Plan, VesselKind};
 
     fn world() -> World {

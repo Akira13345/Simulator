@@ -8,7 +8,7 @@ use wgpu::util::DeviceExt;
 
 use super::{Fleet, Models, Scene, Ship, Vertex};
 use crate::outside::models::Model;
-use sim::{ShipModel, VesselKind};
+use sim::VesselKind;
 
 /// Same as in `shade.wgsl`.
 const MAPS: usize = 4;
@@ -281,13 +281,15 @@ fn rows(sun: [f32; 3], [low, high]: [[f32; 3]; 2]) -> Rows {
 
 /// What the water needs to show the hull and the cargo upside down.
 fn mirrored(model: Model, ship: &Ship) -> Shadow {
-    let height = match model {
-        Model::Vessel(VesselKind::Container) => 28.0,
-        Model::Own(ShipModel::Container) => 24.0,
-        Model::Vessel(VesselKind::Ferry) | Model::Own(ShipModel::Ferry) => 23.0,
-        Model::Vessel(VesselKind::Fishing) => 4.0,
-        Model::Vessel(VesselKind::Sailing) => 2.0,
-        Model::Vessel(VesselKind::Tug) => 6.0,
+    let height = match model.kind() {
+        Some(VesselKind::Container) => 26.0,
+        Some(VesselKind::Ferry) => 23.0,
+        Some(VesselKind::Cruise) => 44.0,
+        Some(VesselKind::CarCarrier) => 32.0,
+        Some(VesselKind::Gas) => 30.0,
+        Some(VesselKind::Fishing) => 4.0,
+        Some(VesselKind::Sailing) => 2.0,
+        Some(VesselKind::Tug | VesselKind::Supply | VesselKind::Coaster) => 7.0,
         _ => 10.0,
     };
     let level = [

@@ -354,9 +354,20 @@ fn particulars(b: &mut Board, world: &World) {
         ShipModel::Container => "Container ship",
         ShipModel::Bulk => "Bulk carrier",
         ShipModel::Ferry => "Ro-ro ferry",
+        ShipModel::Coaster => "General cargo ship",
+        ShipModel::Vlcc => "Very large crude carrier",
+        ShipModel::Gas => "LNG carrier",
+        ShipModel::Cruise => "Cruise ship",
+        ShipModel::CarCarrier => "Car carrier",
+        ShipModel::Tug => "Azimuth drive tug",
+        ShipModel::Supply => "Offshore supply vessel",
     };
     let metres = |v: f64| format!("{v:.1} m");
-    let screws = if world.own.has_thruster() { 2 } else { 1 };
+    let propellers = match (p.screws, p.azimuth) {
+        (screws, Some(_)) => format!("{screws}, azimuth"),
+        (screws, None) => format!("{screws}, fixed pitch"),
+    };
+    let largest = world.own.largest_angle().to_degrees();
     let end = MAX_RUDDER.to_degrees();
     // From one side to 30 degrees on the other, as the rules ask.
     let over = |pumps: f64| {
@@ -375,7 +386,7 @@ fn particulars(b: &mut Board, world: &World) {
     b.table(area(12.0, 318.0, 340.0, 450.0), &[1.5, 1.0], &ship);
     let propulsion = [
         line("Propulsion", String::new()),
-        line("Propellers", format!("{screws}, fixed pitch")),
+        line("Propellers", propellers),
         line("Stop to full ahead", format!("{:.0} s", p.engine_time)),
         line(
             "Bow thruster",
@@ -390,7 +401,14 @@ fn particulars(b: &mut Board, world: &World) {
     b.table(area(12.0, 460.0, 340.0, 548.0), &[1.5, 1.0], &propulsion);
     let steering = [
         line("Steering", String::new()),
-        line("Maximum rudder angle", format!("{end:.0}°")),
+        line(
+            if p.azimuth.is_some() {
+                "Drives, by hand"
+            } else {
+                "Maximum rudder angle"
+            },
+            format!("{largest:.0}°"),
+        ),
         line("35° to 30°, one pump", over(1.0)),
         line("35° to 30°, two pumps", over(2.0)),
     ];

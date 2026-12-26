@@ -1,7 +1,7 @@
 //! Magnetic compass of the ships.
 
 use crate::geo::wrap_tau;
-use crate::ship::ShipModel;
+use crate::particulars::ShipModel;
 
 /// Error of the compass caused by the steel of the ship, positive to the east.
 ///
@@ -13,6 +13,13 @@ pub fn deviation(model: ShipModel, heading: f64) -> f64 {
         ShipModel::Container => [0.2, -1.8, 1.1, 0.6],
         ShipModel::Bulk => [-0.3, 1.4, -1.6, 0.5],
         ShipModel::Ferry => [0.1, -0.9, -0.7, 0.8],
+        ShipModel::Coaster => [-0.2, 1.1, 0.9, 0.4],
+        ShipModel::Vlcc => [0.4, -2.0, 1.3, 0.7],
+        ShipModel::Gas => [-0.1, 1.6, 1.2, 0.6],
+        ShipModel::Cruise => [0.2, -1.2, -0.8, 0.9],
+        ShipModel::CarCarrier => [0.3, 1.5, -1.1, 0.8],
+        ShipModel::Tug => [-0.4, -0.8, 0.9, 0.3],
+        ShipModel::Supply => [0.1, 1.0, -0.6, 0.4],
     };
     let (sin, cos) = heading.sin_cos();
     (a + b * sin + c * cos + d * (2.0 * heading).sin()).to_radians()

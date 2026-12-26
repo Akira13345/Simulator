@@ -64,11 +64,44 @@ fn each_type_has_its_silhouette() {
 }
 
 #[test]
+fn merchant_ships_are_seen_from_close() {
+    // Distance abeam for each ship to fill about the same part of the view.
+    for (kind, away, name) in [
+        (VesselKind::Coaster, 95.0, "coaster"),
+        (VesselKind::Vlcc, 330.0, "vlcc"),
+        (VesselKind::Gas, 300.0, "gas"),
+        (VesselKind::Cruise, 330.0, "cruise"),
+        (VesselKind::CarCarrier, 210.0, "car_carrier"),
+        (VesselKind::Supply, 90.0, "supply"),
+    ] {
+        let mut h = outside(|s| {
+            s.restart(ShipModel::Ferry);
+            s.world.environment.clouds = 0.2;
+            s.world.start_time = 16.0 * 3600.0;
+            s.world.targets = vec![vessel(kind, 47.0, away, 325.0)];
+        });
+        h.state_mut().outside.camera.face(FRAC_PI_2);
+        h.run();
+        screenshot(&mut h, &format!("outside_ship_{name}"));
+        h.state_mut().world.targets = vec![vessel(kind, 47.0, away, 145.0)];
+        h.run();
+        screenshot(&mut h, &format!("outside_ship_{name}_other"));
+    }
+}
+
+#[test]
 fn own_ship_is_seen_from_her_bridge() {
     for (model, name) in [
         (ShipModel::Container, "container"),
         (ShipModel::Bulk, "bulk"),
         (ShipModel::Ferry, "ferry"),
+        (ShipModel::Coaster, "coaster"),
+        (ShipModel::Vlcc, "vlcc"),
+        (ShipModel::Gas, "gas"),
+        (ShipModel::Cruise, "cruise"),
+        (ShipModel::CarCarrier, "car_carrier"),
+        (ShipModel::Tug, "tug"),
+        (ShipModel::Supply, "supply"),
     ] {
         let mut h = outside(|s| s.restart(model));
         screenshot(&mut h, &format!("outside_own_{name}"));

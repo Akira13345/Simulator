@@ -6,7 +6,7 @@ use sim::geo::KNOT;
 use sim::ship::MAX_RUDDER;
 
 use super::board::{Board, Scale, Tone, area};
-use super::{compass, magnetic_heading};
+use super::{compass, magnetic_heading, turn_scale};
 use crate::format;
 use crate::outside::Camera;
 
@@ -24,7 +24,12 @@ pub fn show(b: &mut Board, world: &mut World, camera: &mut Camera, is_magnetic: 
     let rudder = own.rudder().to_degrees();
     let turn = own.rate_of_turn().to_degrees() * 60.0;
     let speed = own.speed_through_water() / KNOT;
-    let limit = MAX_RUDDER.to_degrees();
+    let (name, limit, mark) = if p.azimuth.is_some() {
+        ("Drive Angle", 180.0, 45.0)
+    } else {
+        ("Rudder Angle", MAX_RUDDER.to_degrees() + 5.0, 10.0)
+    };
+    let fastest = turn_scale(own);
     b.dial(
         pos2(108.0, 388.0),
         94.0,
@@ -46,16 +51,16 @@ pub fn show(b: &mut Board, world: &mut World, camera: &mut Camera, is_magnetic: 
     b.dial(
         pos2(630.0, 388.0),
         94.0,
-        "Rudder Angle",
+        name,
         rudder,
-        &signed(limit + 5.0, 10.0, format!("{:.0}°", rudder.abs())),
+        &signed(limit, mark, format!("{:.0}°", rudder.abs())),
     );
     b.dial(
         pos2(630.0, 600.0),
         94.0,
         "RateOfTurn, °/min",
         turn,
-        &signed(60.0, 20.0, format!("{:.0}", turn.abs())),
+        &signed(fastest, fastest / 3.0, format!("{:.0}", turn.abs())),
     );
 
     let (true_heading, magnetic) = (own.heading(), magnetic_heading(world));

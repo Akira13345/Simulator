@@ -2,7 +2,8 @@
 
 use crate::environment::Environment;
 use crate::geo::{KNOT, Vec2};
-use crate::ship::{EngineOrder, OwnShip, ShipModel, SteeringMode};
+use crate::particulars::ShipModel;
+use crate::ship::{EngineOrder, OwnShip, SteeringMode};
 
 const STEP: f64 = 0.1;
 /// Steps between two points of a track.

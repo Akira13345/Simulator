@@ -440,8 +440,13 @@ pub fn surprise(model: ShipModel, seed: u64) -> Exercise {
         let number = scene.world.targets.len();
         let kind = VesselKind::ALL[pick(0.0, VesselKind::ALL.len() as f64) as usize];
         let knots = match kind {
-            VesselKind::Container | VesselKind::Ferry => pick(13.0, 20.0),
-            VesselKind::Bulk | VesselKind::Tanker => pick(9.0, 14.0),
+            VesselKind::Container
+            | VesselKind::Ferry
+            | VesselKind::Gas
+            | VesselKind::Cruise
+            | VesselKind::CarCarrier => pick(13.0, 20.0),
+            VesselKind::Bulk | VesselKind::Tanker | VesselKind::Vlcc => pick(9.0, 14.0),
+            VesselKind::Coaster | VesselKind::Supply => pick(8.0, 12.0),
             VesselKind::Tug => pick(5.0, 9.0),
             VesselKind::Fishing => pick(3.0, 5.0),
             VesselKind::Sailing => pick(4.0, 7.0),
