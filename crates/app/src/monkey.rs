@@ -70,6 +70,9 @@ fn play(seed: u64, steps: usize, log: &mut Vec<String>) {
         ..Simulator::default()
     });
     h.state_mut().radar.settings.transmitting = seed % 7 != 0;
+    if seed.is_multiple_of(2) {
+        h.state_mut().ecdis.edit_route();
+    }
     h.step();
     let button = |at, button, pressed| Event::PointerButton {
         pos: at,

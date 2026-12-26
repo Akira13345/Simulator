@@ -4,7 +4,7 @@ pub mod file;
 pub mod library;
 mod strait;
 
-use sim::{Conduct, Lamp, OwnShip, ShipModel, World};
+use sim::{AreaKind, Conduct, Lamp, OwnShip, ShipModel, World};
 
 /// Makes a built-in exercise for the ship under command.
 pub type Ready = fn(ShipModel) -> Exercise;
@@ -20,6 +20,25 @@ pub struct Exercise {
     pub world: World,
 }
 
+/// Makes all the ships follow the rules, or forget own ship.
+pub fn set_lawful(world: &mut World, is_lawful: bool) {
+    for target in &mut world.targets {
+        target.conduct = if is_lawful {
+            Conduct::Rules
+        } else {
+            Conduct::Careless
+        };
+    }
+}
+
+/// Name of the chart, the open sea when there is no area.
+pub fn chart_name(area: Option<AreaKind>) -> &'static str {
+    match area {
+        None => "Pleine mer",
+        Some(AreaKind::DoverStrait) => "Pas-de-Calais",
+    }
+}
+
 impl Exercise {
     /// Whether the other ships know how to give way to own ship.
     pub fn is_lawful(&self) -> bool {
@@ -27,15 +46,8 @@ impl Exercise {
         targets.iter().all(|t| t.conduct != Conduct::Careless)
     }
 
-    /// Makes all the ships follow the rules, or forget own ship.
     pub fn set_lawful(&mut self, is_lawful: bool) {
-        for target in &mut self.world.targets {
-            target.conduct = if is_lawful {
-                Conduct::Rules
-            } else {
-                Conduct::Careless
-            };
-        }
+        set_lawful(&mut self.world, is_lawful);
     }
 
     /// Same situation with another ship under command.

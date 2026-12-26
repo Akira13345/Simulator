@@ -15,6 +15,7 @@ mod outside;
 #[cfg(test)]
 mod passage_tests;
 mod radar_screen;
+mod route_plan;
 mod sea_chart;
 mod session_bar;
 mod simulator;

@@ -1,16 +1,19 @@
 //! The passage from A to B, played on the screens.
 
-use eframe::egui::vec2;
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Event, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use sim::geo::NM;
 use sim::{Conduct, ShipModel, Vec2};
 
+use crate::exercise::file;
 use crate::exercise::library::READY;
 use crate::simulator::{Screen, Simulator};
 use crate::testing::{harness, harness_with, screenshot};
 
 const TITLE: &str = "Traversée : de Calais à Douvres";
+const SEA: &str = "Carte de l'instructeur";
 
 fn passage(screen: Screen) -> Simulator {
     let ready = READY
@@ -180,4 +183,150 @@ fn passage_cost() {
         let name = names.next().unwrap_or_default();
         println!("{name}: picture {best:.1} ms, second of simulation {second:.2} ms");
     }
+}
+
+/// Clicks a place of the chart, given in points from its centre.
+fn press(h: &mut Harness<'static, Simulator>, chart: &str, button: PointerButton, away: Vec2) {
+    let at = h.get_by_label(chart).rect().center() + vec2(away.x as f32, away.y as f32);
+    h.hover_at(at);
+    h.run();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run();
+    }
+}
+
+fn names(h: &Harness<'static, Simulator>) -> Vec<String> {
+    let route = h.state().world.route.iter();
+    route
+        .flat_map(|r| r.points().iter().map(|p| p.name.clone()))
+        .collect()
+}
+
+#[test]
+fn the_route_is_drawn_on_the_chart() {
+    let mut sim = passage(Screen::Chart);
+    sim.world.route = None;
+    sim.world.targets.clear();
+    let mut h = harness(sim);
+    h.run();
+    click(&mut h, "Zoom out");
+    click(&mut h, "Edit route");
+    for (x, y) in [(-150.0, 30.0), (-150.0, -150.0), (100.0, -150.0)] {
+        press(&mut h, "Chart", PointerButton::Primary, Vec2::new(x, y));
+    }
+    assert_eq!(names(&h), ["WP 1", "WP 2", "WP 3", "WP 4"]);
+    // On the leg from the second to the third.
+    let middle = Vec2::new(-150.0, -60.0);
+    press(&mut h, "Chart", PointerButton::Primary, middle);
+    assert_eq!(names(&h), ["WP 1", "WP 2", "WP 5", "WP 3", "WP 4"]);
+    // It is dragged aside, and the chart stays.
+    let at = |h: &Harness<'static, Simulator>, x: f32| {
+        h.get_by_label("Chart").rect().center() + vec2(x, -60.0)
+    };
+    let before = h.state().world.route.clone().expect("a route").points()[2].place;
+    let (from, to) = (at(&h, -150.0), at(&h, -50.0));
+    h.drag_at(from);
+    h.run();
+    h.hover_at(to);
+    h.run();
+    h.drop_at(to);
+    h.run();
+    let after = h.state().world.route.clone().expect("a route").points()[2].place;
+    assert!(after.x - before.x > 0.5 * NM, "{before:?} {after:?}");
+    screenshot(&mut h, "route_planning");
+    h.get_by_label("Check: no land");
+    // A leg across France is refused by the check.
+    press(
+        &mut h,
+        "Chart",
+        PointerButton::Primary,
+        Vec2::new(250.0, 250.0),
+    );
+    screenshot(&mut h, "route_land");
+    h.get_by_label("Check: land near leg to WP 6");
+    press(
+        &mut h,
+        "Chart",
+        PointerButton::Secondary,
+        Vec2::new(250.0, 250.0),
+    );
+    assert_eq!(names(&h), ["WP 1", "WP 2", "WP 5", "WP 3", "WP 4"]);
+    click(&mut h, "Done");
+    press(
+        &mut h,
+        "Chart",
+        PointerButton::Primary,
+        Vec2::new(200.0, 0.0),
+    );
+    assert_eq!(names(&h).len(), 5, "no longer planning");
+    // It is part of the exercise, and shown on the bridge.
+    h.state_mut().restart(ShipModel::Ferry);
+    assert_eq!(names(&h).len(), 5);
+    click(&mut h, "Passerelle");
+    h.get_by_label("Chart border");
+    click(&mut h, "Edit route");
+    click(&mut h, "Clear route");
+    assert!(h.query_by_label("Chart border").is_none());
+}
+
+#[test]
+fn an_exercise_is_made_from_an_empty_chart() {
+    let mut h = harness(Simulator {
+        screen: Screen::Instructor,
+        paused: true,
+        ..Simulator::default()
+    });
+    h.set_size(vec2(1470.0, 890.0));
+    h.run();
+    click(&mut h, "Nouvel exercice");
+    click(&mut h, "Pas-de-Calais");
+    click(&mut h, "Préparer");
+    assert!(h.state().world.targets.is_empty());
+    assert!(h.state().world.area.is_some());
+    // A ship, then the same again.
+    let ship = Vec2::new(0.0, -200.0);
+    press(&mut h, SEA, PointerButton::Secondary, ship);
+    click(&mut h, "Ajouter un navire ici");
+    press(&mut h, SEA, PointerButton::Secondary, ship);
+    click(&mut h, "Dupliquer");
+    let targets = &h.state().world.targets;
+    assert_eq!(targets.len(), 2);
+    let mmsi = |i: usize| targets[i].ais.as_ref().map(|a| a.mmsi);
+    assert_ne!(mmsi(0), mmsi(1));
+    // The route of own ship.
+    let own = Vec2::new(0.0, 0.0);
+    press(&mut h, SEA, PointerButton::Primary, own);
+    click(&mut h, "Tracer ma route");
+    press(&mut h, SEA, PointerButton::Primary, Vec2::new(90.0, -110.0));
+    press(&mut h, SEA, PointerButton::Primary, Vec2::new(90.0, -240.0));
+    click(&mut h, "Terminer");
+    assert_eq!(names(&h), ["WP 1", "WP 2", "WP 3"]);
+    // What is told to the officer.
+    click(&mut h, "Consigne");
+    h.get_by_role_and_label(Role::MultilineTextInput, "Consigne")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(Role::MultilineTextInput, "Consigne")
+        .type_text("Rejoindre le nord");
+    h.run();
+    click(&mut h, "Aucun ne s'écarte de moi");
+    screenshot(&mut h, "exercise_made");
+    let s = h.state();
+    assert_eq!(s.exercise.briefing, "Rejoindre le nord");
+    let targets = &s.world.targets;
+    assert!(targets.iter().all(|t| t.conduct == Conduct::Careless));
+    // It can be written and read again.
+    h.state_mut().restart(ShipModel::Container);
+    let text = file::write(&h.state().exercise);
+    let read = file::read(&text).expect("it can be read");
+    assert_eq!(read.briefing, "Rejoindre le nord");
+    assert_eq!(read.world.targets.len(), 2);
+    let count = read.world.route.expect("a route").points().len();
+    assert_eq!(count, 3);
 }

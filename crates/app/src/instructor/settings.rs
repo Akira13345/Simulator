@@ -1,8 +1,10 @@
 //! Weather, showers and failures.
 
-use eframe::egui::{Slider, Ui};
+use eframe::egui::{Slider, TextEdit, Ui};
 use sim::geo::{KNOT, NM};
 use sim::{Faults, Shower, Vec2, World};
+
+use crate::exercise::{Exercise, chart_name, set_lawful};
 
 /// Slider for a value kept in other units than the ones shown.
 fn slider(ui: &mut Ui, value: &mut f64, unit: f64, most: f64, (suffix, name): (&str, &str)) {
@@ -25,6 +27,58 @@ fn direction(ui: &mut Ui, value: &mut f64, name: &str) {
         .text(name);
     if ui.add(slider).changed() {
         *value = degrees.to_radians();
+    }
+}
+
+/// What is told to the officer, and what concerns the whole exercise.
+pub fn exercise(world: &mut World, exercise: &mut Exercise, ui: &mut Ui) {
+    ui.label(format!(
+        "Carte : {}",
+        chart_name(world.area.map(|area| area.kind))
+    ));
+    ui.add_space(4.0);
+    for (name, text, rows) in [
+        ("Consigne", &mut exercise.briefing, 6),
+        ("Corrigé", &mut exercise.answer, 4),
+    ] {
+        let title = ui.strong(name).id;
+        let field = TextEdit::multiline(text)
+            .desired_rows(rows)
+            .desired_width(f32::INFINITY)
+            .char_limit(2000);
+        ui.add(field).labelled_by(title);
+        ui.add_space(4.0);
+    }
+    ui.strong(format!("Autres navires : {}", world.targets.len()));
+    ui.add_enabled_ui(!world.targets.is_empty(), |ui| {
+        if ui
+            .button("Tous respectent le RIPAM")
+            .on_hover_text("Ils s'écartent quand la règle le demande")
+            .clicked()
+        {
+            set_lawful(world, true);
+        }
+        if ui
+            .button("Aucun ne s'écarte de moi")
+            .on_hover_text("Ils s'évitent entre eux, mais jamais vous")
+            .clicked()
+        {
+            set_lawful(world, false);
+        }
+        if ui.button("Enlever tous les navires").clicked() {
+            world.targets.clear();
+        }
+    });
+    ui.add_space(4.0);
+    ui.strong("Ma route");
+    let Some(route) = &world.route else {
+        ui.weak("Aucune : « Tracer ma route », au-dessus de la carte, ou sur l'ECDIS.");
+        return;
+    };
+    let count = route.points().len();
+    ui.label(format!("{count} points, {:.1} NM", route.length() / NM));
+    if ui.button("Effacer ma route").clicked() {
+        world.route = None;
     }
 }
 

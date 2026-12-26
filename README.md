@@ -81,6 +81,11 @@ CPA et son TCPA. La colonne de droite donne le prochain point, la distance resta
 l'écart de route (XTE) et l'heure d'arrivée. Elle ne connaît pas les profondeurs et ne
 montre pas les navires sans AIS : pour eux, il y a le radar et la veille.
 
+**Edit route** trace la route à suivre : un clic ajoute un point, ou l'insère s'il est sur
+un tronçon ; glisser un point le déplace ; un clic droit le supprime. La colonne de droite
+donne le cap et la longueur de chaque tronçon. Un tronçon qui passe à moins de 0,2 mille
+de la terre devient rouge.
+
 ### Exercices
 
 L'écran **Instructeur** (touche I) propose dix-huit exercices prêts, dont
@@ -88,11 +93,15 @@ seize d'anticollision, et un exercice surprise tiré au hasard. **Commencer** la
 l'exercice sur la passerelle, radar en marche ; **Préparer** le charge en pause pour
 le modifier avant.
 
-- Clic droit sur la carte : ajouter un navire, au besoin en route de collision
+- **Nouvel exercice** : une carte vide, en pleine mer ou dans le Pas-de-Calais
+- Clic droit sur la carte : ajouter un navire, au besoin en route de collision ; sur un
+  navire : lui tracer une route, le dupliquer ou le supprimer
+- **Tracer ma route** : la route que votre navire doit suivre, montrée sur l'ECDIS
 - Glisser un navire, un point de route ou une averse pour le déplacer
 - Onglet **Navire** : type, état, cap, vitesse, respect des règles de barre, AIS
 - Onglets **Météo** (vent, nuages, brume, averses…) et **Pannes** : utilisables aussi
   pendant l'exercice
+- Onglet **Consigne** : consigne, corrigé, conduite de tous les navires
 - Tableau du bas : CPA et TCPA vrais, et passage au plus près de chaque navire
 
 Six exercices se passent dans le Pas-de-Calais, avec ses côtes, ses bouées et phares
