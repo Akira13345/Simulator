@@ -134,10 +134,11 @@ pub fn write(exercise: &Exercise) -> String {
             Plan::Heading(_) => Vec::new(),
             Plan::Route(points) => points.iter().copied().map(miles).collect(),
         };
-        // The order counts, not a turn in progress.
+        // The order counts, not a turn in progress. With a route, the heading
+        // is only there to be read.
         let heading = match target.plan {
-            Plan::Heading(heading) => heading,
-            Plan::Route(_) => target.heading(),
+            Plan::Heading(heading) => degrees(heading),
+            Plan::Route(_) => degrees(target.heading()).round() + 0.0,
         };
         Ship {
             name: target.name.clone(),
@@ -145,7 +146,7 @@ pub fn write(exercise: &Exercise) -> String {
             condition: format!("{:?}", target.condition()),
             east,
             north,
-            heading: degrees(heading),
+            heading,
             speed: rounded(target.ordered_speed / KNOT),
             rules: target.conduct == Conduct::Rules,
             ais: target.ais.is_some(),

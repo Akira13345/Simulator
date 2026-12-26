@@ -209,6 +209,19 @@ impl Target {
         closes.then(|| wrap_tau(line + lead))
     }
 
+    /// Just ahead of her bow.
+    pub(crate) fn stem(&self) -> Vec2 {
+        let reach = self.kind.dimensions().0 / 2.0 + 60.0;
+        self.position + Vec2::from_bearing(self.heading, reach)
+    }
+
+    /// Ends her voyage: she has reached her port.
+    pub(crate) fn stop(&mut self) {
+        self.plan = Plan::Heading(self.heading);
+        self.avoiding = None;
+        self.set_condition(Condition::AtAnchor);
+    }
+
     /// How the other ships see her.
     pub(crate) fn seen(&self) -> Seen {
         Seen {

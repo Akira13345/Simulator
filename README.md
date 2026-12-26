@@ -45,8 +45,8 @@ navire sont éteints au départ : les allumer dans **Signals** la nuit et par br
 
 ### Exercices
 
-L'écran **Instructeur** (touche I) propose douze exercices prêts, dont onze
-d'anticollision, et un exercice surprise tiré au hasard. **Commencer** lance
+L'écran **Instructeur** (touche I) propose dix-sept exercices prêts, dont
+quinze d'anticollision, et un exercice surprise tiré au hasard. **Commencer** lance
 l'exercice sur la passerelle, radar en marche ; **Préparer** le charge en pause pour
 le modifier avant.
 
@@ -55,6 +55,10 @@ le modifier avant.
 - Onglet **Navire** : type, état, cap, vitesse, respect des règles de barre, AIS
 - Onglets **Météo** et **Pannes** : utilisables aussi pendant l'exercice
 - Tableau du bas : CPA et TCPA vrais, et passage au plus près de chaque navire
+
+Cinq exercices se passent dans le Pas-de-Calais, avec ses côtes, ses bouées et phares
+(système IALA, région A), son dispositif de séparation et un trafic imaginaire qui suit
+les voies. Le simulateur ne connaît pas les profondeurs : seule la côte arrête le navire.
 
 Le bouton **Exercice**, en bas de l'écran, affiche la consigne, le bilan et le corrigé.
 Les exercices enregistrés sont des fichiers texte, dans

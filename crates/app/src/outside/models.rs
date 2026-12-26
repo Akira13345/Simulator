@@ -4,7 +4,7 @@
 //! of the ship, z up from the water.
 
 use sim::signals::ShapeKind;
-use sim::{ShipModel, VesselKind};
+use sim::{MarkKind, ShipModel, VesselKind};
 
 use super::gpu::Vertex;
 
@@ -21,6 +21,9 @@ const BUFF: Colour = [214, 178, 98, 255];
 const GREEN_DECK: Colour = [66, 96, 80, 255];
 const RED_DECK: Colour = [126, 62, 50, 255];
 const ORANGE: Colour = [226, 104, 34, 255];
+const RED: Colour = [204, 34, 34, 255];
+const GREEN: Colour = [22, 138, 72, 255];
+const YELLOW: Colour = [242, 202, 34, 255];
 const SAIL: Colour = [240, 238, 230, 255];
 const CONTAINERS: [Colour; 7] = [
     [150, 52, 40, 255],
@@ -36,16 +39,18 @@ const CONTAINERS: [Colour; 7] = [
 const KEEL: f32 = -3.0;
 
 /// What can be drawn: each type of vessel, then own ship without the
-/// wheelhouse she is seen from, then the day shapes, one metre wide.
+/// wheelhouse she is seen from, then the day shapes, one metre wide, then the
+/// marks. Lighthouses and posts are one metre high.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Model {
     Vessel(VesselKind),
     Own(ShipModel),
     Shape(ShapeKind),
+    Mark(MarkKind),
 }
 
 impl Model {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 27] = [
         Self::Vessel(VesselKind::Container),
         Self::Vessel(VesselKind::Bulk),
         Self::Vessel(VesselKind::Tanker),
@@ -61,6 +66,18 @@ impl Model {
         Self::Shape(ShapeKind::Cylinder),
         Self::Shape(ShapeKind::ConeUp),
         Self::Shape(ShapeKind::ConeDown),
+        Self::Mark(MarkKind::ALL[0]),
+        Self::Mark(MarkKind::ALL[1]),
+        Self::Mark(MarkKind::ALL[2]),
+        Self::Mark(MarkKind::ALL[3]),
+        Self::Mark(MarkKind::ALL[4]),
+        Self::Mark(MarkKind::ALL[5]),
+        Self::Mark(MarkKind::ALL[6]),
+        Self::Mark(MarkKind::ALL[7]),
+        Self::Mark(MarkKind::ALL[8]),
+        Self::Mark(MarkKind::ALL[9]),
+        Self::Mark(MarkKind::ALL[10]),
+        Self::Mark(MarkKind::ALL[11]),
     ];
 
     /// Rank in `ALL`.
@@ -76,6 +93,7 @@ impl Model {
             Self::Own(ShipModel::Bulk) => (VesselKind::Bulk, true),
             Self::Own(ShipModel::Ferry) => (VesselKind::Ferry, true),
             Self::Shape(kind) => return day_shape(kind),
+            Self::Mark(kind) => return mark(kind),
         };
         let mut shape = Shape::default();
         match kind {
@@ -155,6 +173,28 @@ impl Shape {
             corner(0, 1, 1),
         ];
         self.face(top, colour);
+    }
+
+    /// Outline turned around the vertical axis, from radii and heights above
+    /// `base`. The two colours alternate around it.
+    fn turned(&mut self, outline: &[[f32; 2]], base: f32, colours: [Colour; 2]) {
+        const SIDES: usize = 12;
+        let around = |[radius, height]: [f32; 2], side: usize| {
+            let (sin, cos) = (std::f32::consts::TAU * side as f32 / SIDES as f32).sin_cos();
+            [radius * sin, radius * cos, base + height]
+        };
+        for pair in outline.windows(2) {
+            for side in 0..SIDES {
+                let [low, high] = [pair[0], pair[1]];
+                let corners = [
+                    around(low, side),
+                    around(low, side + 1),
+                    around(high, side + 1),
+                    around(high, side),
+                ];
+                self.face(corners, colours[side / 3 % 2]);
+            }
+        }
     }
 
     /// Box in the middle of the ship.
@@ -290,22 +330,149 @@ fn day_shape(kind: ShapeKind) -> Vec<Vertex> {
         ShapeKind::ConeUp => &[[0.0, -0.5], [0.5, -0.5], [0.0, 0.5]],
         ShapeKind::ConeDown => &[[0.0, -0.5], [0.5, 0.5], [0.0, 0.5]],
     };
-    const SIDES: usize = 12;
     let mut shape = Shape::default();
-    let around = |[radius, height]: [f32; 2], side: usize| {
-        let (sin, cos) = (std::f32::consts::TAU * side as f32 / SIDES as f32).sin_cos();
-        [radius * sin, radius * cos, height]
+    shape.turned(outline, 0.0, [BLACK; 2]);
+    shape.0
+}
+
+/// Buoy of the IALA system with her topmark, or lighthouse.
+fn mark(kind: MarkKind) -> Vec<Vertex> {
+    const CONE_UP: [[f32; 2]; 3] = [[0.0, -0.45], [0.5, -0.45], [0.0, 0.45]];
+    const CONE_DOWN: [[f32; 2]; 3] = [[0.0, -0.45], [0.5, 0.45], [0.0, 0.45]];
+    const BALL: [[f32; 2]; 5] = [
+        [0.0, -0.5],
+        [0.35, -0.35],
+        [0.5, 0.0],
+        [0.35, 0.35],
+        [0.0, 0.5],
+    ];
+    let mut shape = Shape::default();
+    // Float, then tower that carries bands of colour from the bottom up.
+    let pillar = |shape: &mut Shape, colours: &[Colour]| {
+        let [first, .., last] = colours else { return };
+        shape.turned(
+            &[[0.0, -1.0], [1.5, -1.0], [1.5, 0.7], [0.0, 0.9]],
+            0.0,
+            [*first; 2],
+        );
+        let band = 3.4 / colours.len() as f32;
+        for (i, &colour) in colours.iter().enumerate() {
+            let low = 0.8 + band * i as f32;
+            let wide = |z: f32| 0.85 - 0.13 * (z - 0.8);
+            shape.turned(
+                &[[wide(low), low], [wide(low + band), low + band]],
+                0.0,
+                [colour; 2],
+            );
+        }
+        shape.turned(&[[0.42, 0.0], [0.0, 0.05]], 4.2, [*last; 2]);
+        shape.turned(&[[0.06, 0.0], [0.06, 2.0]], 4.2, [BLACK; 2]);
     };
-    for pair in outline.windows(2) {
-        for side in 0..SIDES {
-            let [low, high] = [pair[0], pair[1]];
-            let corners = [
-                around(low, side),
-                around(low, side + 1),
-                around(high, side + 1),
-                around(high, side),
-            ];
-            shape.face(corners, BLACK);
+    match kind {
+        MarkKind::Port => {
+            shape.turned(&[[1.5, -1.0], [1.5, 2.8], [0.0, 2.8]], 0.0, [RED; 2]);
+            shape.turned(&[[0.06, 2.8], [0.06, 3.6]], 0.0, [RED; 2]);
+            shape.turned(
+                &[[0.0, 3.6], [0.4, 3.6], [0.4, 4.6], [0.0, 4.6]],
+                0.0,
+                [RED; 2],
+            );
+        }
+        MarkKind::Starboard => {
+            shape.turned(
+                &[[1.6, -1.0], [1.6, 0.5], [0.12, 3.3], [0.06, 3.6]],
+                0.0,
+                [GREEN; 2],
+            );
+            shape.turned(&CONE_UP, 4.1, [GREEN; 2]);
+        }
+        MarkKind::North => {
+            pillar(&mut shape, &[YELLOW, BLACK]);
+            shape.turned(&CONE_UP, 5.0, [BLACK; 2]);
+            shape.turned(&CONE_UP, 6.0, [BLACK; 2]);
+        }
+        MarkKind::East => {
+            pillar(&mut shape, &[BLACK, YELLOW, BLACK]);
+            shape.turned(&CONE_DOWN, 5.0, [BLACK; 2]);
+            shape.turned(&CONE_UP, 6.0, [BLACK; 2]);
+        }
+        MarkKind::South => {
+            pillar(&mut shape, &[BLACK, YELLOW]);
+            shape.turned(&CONE_DOWN, 5.0, [BLACK; 2]);
+            shape.turned(&CONE_DOWN, 6.0, [BLACK; 2]);
+        }
+        MarkKind::West => {
+            pillar(&mut shape, &[YELLOW, BLACK, YELLOW]);
+            shape.turned(&CONE_UP, 5.0, [BLACK; 2]);
+            shape.turned(&CONE_DOWN, 6.0, [BLACK; 2]);
+        }
+        MarkKind::IsolatedDanger => {
+            pillar(&mut shape, &[BLACK, RED, BLACK]);
+            shape.turned(&BALL, 5.0, [BLACK; 2]);
+            shape.turned(&BALL, 6.1, [BLACK; 2]);
+        }
+        MarkKind::SafeWater => {
+            let body = [[1.5, -1.0], [1.5, 0.7], [0.8, 0.9], [0.45, 4.2], [0.0, 4.2]];
+            shape.turned(&body, 0.0, [RED, WHITE]);
+            shape.turned(&[[0.06, 4.2], [0.06, 4.8]], 0.0, [RED; 2]);
+            shape.turned(&BALL, 5.2, [RED; 2]);
+        }
+        MarkKind::Special => {
+            shape.turned(
+                &[[1.5, -1.0], [1.5, 0.7], [0.3, 3.4], [0.06, 4.2]],
+                0.0,
+                [YELLOW; 2],
+            );
+            for (from, to) in [(-0.6f32, 0.6f32), (0.6, -0.6)] {
+                let corner = |x: f32, z: f32| [x, 0.0, 4.7 + z];
+                let bar = [
+                    corner(from - 0.12, -0.6),
+                    corner(from + 0.12, -0.6),
+                    corner(to + 0.12, 0.6),
+                    corner(to - 0.12, 0.6),
+                ];
+                shape.face(bar, YELLOW);
+                shape.face(bar.map(|[x, _, z]| [0.0, x, z]), YELLOW);
+            }
+        }
+        MarkKind::LightVessel => {
+            shape.hull(&Hull {
+                length: 32.0,
+                beam: 7.6,
+                deck: [2.6, 3.6],
+                forecastle: 0.0,
+                bow: 0.3,
+                rake: 1.0,
+                colour: RED,
+            });
+            shape.centred(4.0, [-10.0, -4.0], [2.6, 5.2], RED);
+            shape.turned(
+                &[
+                    [1.1, 2.6],
+                    [0.7, 11.0],
+                    [1.2, 11.0],
+                    [1.2, 12.6],
+                    [0.0, 13.2],
+                ],
+                0.0,
+                [RED; 2],
+            );
+        }
+        MarkKind::Lighthouse => {
+            shape.turned(&[[3.4, 0.0], [2.4, 0.86]], 0.0, [WHITE; 2]);
+            shape.turned(
+                &[[3.2, 0.86], [3.2, 0.89], [1.6, 0.89], [1.6, 0.97]],
+                0.0,
+                [GLASS; 2],
+            );
+            shape.turned(&[[1.9, 0.97], [0.0, 1.04]], 0.0, [RED; 2]);
+        }
+        MarkKind::Beacon => {
+            shape.turned(
+                &[[0.7, 0.0], [0.5, 0.9], [0.9, 0.9], [0.9, 1.0], [0.0, 1.02]],
+                0.0,
+                [WHITE; 2],
+            );
         }
     }
     shape.0

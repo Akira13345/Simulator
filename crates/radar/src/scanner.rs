@@ -12,6 +12,7 @@ use crate::clutter::Clutter;
 use crate::contact::Contact;
 use crate::echo::{self, Antenna, EchoPoint};
 use crate::land::Land;
+use crate::racon::{self, Racon};
 use crate::receiver::{Fluctuation, Random, Receiver};
 use crate::settings::Settings;
 use crate::speed::SpeedInput;
@@ -365,9 +366,14 @@ impl Scanner {
         let land = world
             .area
             .and_then(|area| Land::new(area, &antenna, spokes.clone(), looks_at));
+        let racons = world
+            .area
+            .map(|area| racon::racons(area, &antenna, self.time))
+            .unwrap_or_default();
         let sweep = Sweep {
             points: sector,
             land,
+            racons,
             clutter,
             speckle_grain,
             tuning,
@@ -426,6 +432,10 @@ impl Scanner {
                 let count = RANGE_BINS.div_ceil(grain);
                 let sparkle = self.fluctuation.run(scramble(number / DWELL + 1), count);
                 land.add(number, &passed, sparkle, grain, &mut power);
+            }
+            for racon in &sweep.racons {
+                let beam = self.settings.band.beam_width();
+                racon.add(bearing, beam, self.bin_length(), &mut power);
             }
 
             let noise = self.fluctuation.run(scramble(!number), RANGE_BINS / GRAIN);
@@ -507,6 +517,7 @@ impl Scanner {
 struct Sweep {
     points: Vec<(usize, EchoPoint)>,
     land: Option<Land>,
+    racons: Vec<Racon>,
     clutter: Clutter,
     speckle_grain: usize,
     /// Part of the signal left by the tuning.

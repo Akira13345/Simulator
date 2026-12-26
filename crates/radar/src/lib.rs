@@ -10,6 +10,7 @@ mod clutter;
 mod contact;
 mod echo;
 mod land;
+mod racon;
 mod receiver;
 mod scanner;
 pub mod settings;

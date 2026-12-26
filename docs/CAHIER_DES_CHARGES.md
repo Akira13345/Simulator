@@ -62,7 +62,7 @@ Une seule application, une touche par écran, et un mode écran partagé.
 - HDG, MAG, COG, SOG, SET, DRIFT, ROT, RAD, angle de barre, tours, vent
 - Panneaux Info Card, Man. Info, Instrum (pilote automatique, loch), Signals, Alarms
 - Écran partagé en trois : vue extérieure, radar, conduite
-- Plus tard : profondeur avec le Pas-de-Calais, autres pannes de machine
+- Plus tard : profondeurs, autres pannes de machine
 - Physique : inertie, giration, perte de vitesse en virage, distance d'arrêt, vent, courant
 
 ## 5. Vue extérieure (Élève p. 30-32)
@@ -90,11 +90,11 @@ capacité de manœuvre restreinte, handicapé par son tirant d'eau, au mouillage
 ### Balisage (Signalisation, chapitre 1)
 
 Système IALA, région A : latérales, cardinales, danger isolé, eaux saines, spéciales,
-avec couleurs, voyants et rythmes de feux.
+avec couleurs, voyants et rythmes de feux. Phares, bateaux-feux et balises radar (racons).
 
 ## 6. Instructeur (Instr. ch. 2 et 3)
 
-- Carte de la zone : placer son navire et les cibles (les bouées viendront avec le Pas-de-Calais)
+- Carte de la zone : placer son navire et les cibles ; côtes, bouées et voies de circulation
 - Cible : type, cap, vitesse, route par points
 - Météo : vent, courant, mer, visibilité, pluie, heure
 - Lancer, pause, accélérer, modifier une cible pendant l'exercice
@@ -103,7 +103,8 @@ avec couleurs, voyants et rythmes de feux.
 - Bilan : CPA et TCPA vrais, passage au plus près, abordage
 - Sauvegarder et charger un exercice
 - Exercices prêts à l'emploi : rattrapant (règle 13), face à face (règle 14),
-  croisement (règle 15), visibilité réduite (règle 19), trafic dense
+  croisement (règle 15), visibilité réduite (règle 19), trafic dense,
+  et dans le Pas-de-Calais : suivre une voie, couper le dispositif (règle 10), brume
 
 ## 7. Hors V1
 

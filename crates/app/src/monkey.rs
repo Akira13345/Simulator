@@ -7,6 +7,9 @@ use eframe::egui::{
     vec2,
 };
 
+use sim::ShipModel;
+
+use crate::exercise::library::READY;
 use crate::simulator::{Screen, Simulator};
 use crate::testing::harness;
 
@@ -55,8 +58,11 @@ fn play(seed: u64, steps: usize, log: &mut Vec<String>) {
         _ => (Screen::Bridge, [Key::B, Key::J]),
     };
     let keys = [&KEYS[..], &own_keys].concat();
+    let exercise = READY[seed as usize % READY.len()](ShipModel::ALL[seed as usize % 3]);
     let mut h = harness(Simulator {
         screen,
+        world: exercise.world.clone(),
+        exercise,
         ..Simulator::default()
     });
     h.state_mut().radar.settings.transmitting = seed % 7 != 0;

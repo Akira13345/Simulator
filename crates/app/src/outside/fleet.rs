@@ -1,8 +1,8 @@
 //! Ships, day shapes and lights around the observer.
 
-use sim::geo::wrap_pi;
+use sim::geo::{NM, wrap_pi};
 use sim::signals::{self, Colour, FAINTEST, Light, Shape};
-use sim::{Target, Vec2, World};
+use sim::{Area, Target, Vec2, World};
 
 use super::camera::{Axes, Camera, Eye, Vec3, combine};
 use super::gpu::{Fleet, Lamp, Ship};
@@ -19,6 +19,11 @@ const PAINTS: [Rgb; 6] = [
     [0.16, 0.34, 0.52],
     [0.36, 0.36, 0.38],
 ];
+
+/// Marks are not drawn further than this with the naked eye, in metres.
+const MARKS_SIGHT: f64 = 6.0 * NM;
+/// Nor their lights, compared with their nominal range.
+const LIGHTS_SIGHT: f64 = 1.5;
 
 /// Own ship then the others, as seen by the eyes.
 pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
@@ -55,6 +60,11 @@ pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
     let is_lit = world.lights_are_on();
     let is_day = signals::is_day(world.sun().altitude);
     own_signals(world, eye, (is_day, faintest), &mut fleet);
+    if let Some(area) = world.area {
+        let sight = MARKS_SIGHT * camera.zoom().max(1.0);
+        let shining = is_lit.then_some((world.time(), faintest));
+        marks(area, eye, sight, shining, &mut fleet);
+    }
     for target in &world.targets {
         let rig = target.kind.rig();
         let place = from_eye(eye, target.position());
@@ -77,6 +87,44 @@ pub fn fleet(world: &World, eye: &Eye, camera: &Camera) -> Fleet {
         }
     }
     fleet
+}
+
+/// Marks closer than `sight`, and their lights when they shine: `shining` gives
+/// the time and the weakest light seen.
+fn marks(area: &Area, eye: &Eye, sight: f64, shining: Option<(f64, f64)>, fleet: &mut Fleet) {
+    for mark in &area.marks {
+        let range = (mark.position - eye.position).length();
+        let mut place = from_eye(eye, mark.position);
+        let floats = mark.kind.floats();
+        let ground = if floats {
+            0.0
+        } else {
+            area.height(mark.position)
+        };
+        if range < sight {
+            // They all lie the same way, turned by the tide.
+            let mut axes = Axes::level(0.7);
+            if !floats {
+                let light = mark.light.as_ref().map_or(0.0, |l| l.height);
+                axes.up = axes.up.map(|v| v * (light - ground).max(8.0));
+                place[2] += ground;
+            }
+            let model = Model::Mark(mark.kind);
+            fleet
+                .solids
+                .push((model, solid(place, axes, PAINTS[0], [0.0; 4])));
+        }
+        let Some((time, faintest)) = shining else {
+            continue;
+        };
+        if let Some(light) = mark.light_at(time)
+            && range < light.range * LIGHTS_SIGHT
+        {
+            let mut at = from_eye(eye, mark.position);
+            at[2] += light.place[2].max(ground + 8.0);
+            fleet.lamps.push(lamp(at, &light, 1.0 / faintest));
+        }
+    }
 }
 
 /// Lights and shapes of own ship that can be seen from her bridge.

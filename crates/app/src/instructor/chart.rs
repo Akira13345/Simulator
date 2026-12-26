@@ -9,7 +9,9 @@ use eframe::egui::{
 };
 use sim::ais::Identity;
 use sim::geo::{KNOT, NM};
-use sim::{Approach, Area, AreaKind, Conduct, Plan, Target, Vec2, VesselKind, World};
+use sim::{
+    Approach, Area, AreaKind, Conduct, Mark, MarkKind, Plan, Target, Vec2, VesselKind, World,
+};
 
 use crate::land::{self, CREDIT};
 
@@ -36,6 +38,10 @@ const SOON: f64 = 20.0 * 60.0;
 const COAST_DETAIL: f32 = 1.5;
 /// Distance between two arrows along a traffic lane, in metres.
 const ARROWS: f64 = 4.0 * NM;
+
+/// Points in a nautical mile above which the marks, then their names, are drawn.
+const MARKS_FROM: f32 = 9.0;
+const NAMES_FROM: f32 = 55.0;
 
 const LAND: Color32 = Color32::from_rgb(92, 84, 58);
 const COAST: Color32 = Color32::from_rgb(190, 174, 122);
@@ -303,6 +309,7 @@ impl Chart {
         painter.rect_filled(rect, 0.0, SEA);
         if let (Some(area), Some((_, land))) = (world.area, &self.land) {
             view.land(painter, area, land);
+            view.marks(painter, area);
             painter.text(
                 rect.right_bottom() + vec2(-10.0, -8.0),
                 Align2::RIGHT_BOTTOM,
@@ -486,6 +493,26 @@ fn text(painter: &Painter, at: Pos2, text: &str, size: f32, colour: Color32) {
     );
 }
 
+/// Colours of a mark, from the bottom to the top.
+fn mark_colours(mark: &Mark) -> [Color32; 3] {
+    const RED: Color32 = Color32::from_rgb(230, 60, 60);
+    const GREEN: Color32 = Color32::from_rgb(50, 190, 100);
+    const YELLOW: Color32 = Color32::from_rgb(250, 220, 60);
+    const DARK: Color32 = Color32::from_gray(20);
+    match mark.kind {
+        MarkKind::Port | MarkKind::LightVessel => [RED; 3],
+        MarkKind::Starboard => [GREEN; 3],
+        MarkKind::North => [YELLOW, YELLOW, DARK],
+        MarkKind::South => [DARK, DARK, YELLOW],
+        MarkKind::East => [DARK, YELLOW, DARK],
+        MarkKind::West => [YELLOW, DARK, YELLOW],
+        MarkKind::IsolatedDanger => [DARK, RED, DARK],
+        MarkKind::SafeWater => [RED, Color32::WHITE, RED],
+        MarkKind::Special => [YELLOW; 3],
+        MarkKind::Lighthouse | MarkKind::Beacon => [Color32::WHITE; 3],
+    }
+}
+
 /// Placement of the local plane on the screen.
 struct View {
     rect: Rect,
@@ -563,6 +590,30 @@ impl View {
                     let at = leg[0] + (leg[1] - leg[0]) * ((i as f64 + 0.5) / count);
                     self.arrow(painter, at, bearing);
                 }
+            }
+        }
+    }
+
+    /// Buoys and lights, in their own colours.
+    fn marks(&self, painter: &Painter, area: &Area) {
+        let scale = self.points_per_metre * NM as f32;
+        if scale < MARKS_FROM {
+            return;
+        }
+        for mark in &area.marks {
+            let at = self.to_screen(mark.position);
+            if !self.rect.expand(20.0).contains(at) {
+                continue;
+            }
+            let whole = Rect::from_center_size(at, vec2(6.0, 8.0));
+            painter.rect_filled(whole, 0.0, Color32::from_gray(130));
+            for (i, colour) in mark_colours(mark).into_iter().enumerate() {
+                let band =
+                    Rect::from_center_size(at + vec2(0.0, 2.0 - 2.0 * i as f32), vec2(4.0, 2.0));
+                painter.rect_filled(band, 0.0, colour);
+            }
+            if scale > NAMES_FROM {
+                text(painter, at + vec2(6.0, -6.0), &mark.name, 10.0, TEXT);
             }
         }
     }
