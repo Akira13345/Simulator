@@ -62,7 +62,8 @@ Une seule application, une touche par écran, et un mode écran partagé.
 - HDG, MAG, COG, SOG, SET, DRIFT, ROT, RAD, angle de barre, tours, vent
 - Panneaux Info Card, Man. Info, Instrum (pilote automatique, loch), Signals, Alarms
 - Écran partagé en trois : vue extérieure, radar, conduite
-- Ou deux fenêtres, une par écran : le radar d'un côté, la navigation de l'autre
+- Ou deux fenêtres, une par écran : le radar et la conduite sur le premier, la vue
+  extérieure sur le deuxième
 - Plus tard : profondeurs, autres pannes de machine
 - Physique : inertie, giration, perte de vitesse en virage, distance d'arrêt, vent, courant
 
@@ -93,7 +94,7 @@ capacité de manœuvre restreinte, handicapé par son tirant d'eau, au mouillage
 Système IALA, région A : latérales, cardinales, danger isolé, eaux saines, spéciales,
 avec couleurs, voyants et rythmes de feux. Phares, bateaux-feux et balises radar (racons).
 
-### Sons
+### Sons (désactivés pour le moment, à refaire)
 
 - Machine, propulseur d'étrave, vent, mer et pluie, plus forts depuis les ailerons
 - Sifflet, cloche et gong ; signaux des autres navires (règles 34 et 35), selon leur

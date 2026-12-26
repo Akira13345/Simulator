@@ -18,6 +18,9 @@ use synth::{Ambience, Command, Source, Voice};
 pub use output::{Output, start};
 pub use synth::Note;
 
+/// The sounds are not good enough yet: the application stays silent, and
+/// hides the volume, until this is true.
+pub const ENABLED: bool = false;
 /// Long and short blasts, in seconds (rule 32).
 const LONG: Note = Note::Whistle(5.0);
 const SHORT: Note = Note::Whistle(1.0);

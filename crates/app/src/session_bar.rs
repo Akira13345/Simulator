@@ -6,6 +6,7 @@ use sim::ShipModel;
 use crate::format;
 use crate::instructor::model_name;
 use crate::simulator::{RATES, Screen, Simulator};
+use crate::sound::ENABLED;
 use crate::windows::Window;
 
 const SCREENS: [(Screen, &str, &str); 5] = [
@@ -39,7 +40,7 @@ fn contents(sim: &mut Simulator, ui: &mut Ui) {
         }
         let is_open = sim.second.screen.is_some();
         let button = ui.selectable_label(is_open, "2 écrans").on_hover_text(
-            "Touche D : le radar dans une deuxième fenêtre, la navigation dans celle-ci",
+            "Touche D : la vue extérieure dans une deuxième fenêtre, le radar et la conduite ici",
         );
         if button.clicked() {
             sim.toggle_second_window();
@@ -76,7 +77,9 @@ fn contents(sim: &mut Simulator, ui: &mut Ui) {
             if ui.button("Recommencer").clicked() {
                 sim.restart(current);
             }
-            sound(sim, ui);
+            if ENABLED {
+                sound(sim, ui);
+            }
             if is_narrow {
                 return;
             }
