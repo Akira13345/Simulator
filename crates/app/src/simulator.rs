@@ -14,6 +14,7 @@ use crate::outside::OutsideView;
 use crate::radar_screen::RadarScreen;
 use crate::session_bar;
 use crate::split::Split;
+use crate::windows::{SecondWindow, Window};
 
 /// Speeds at which an exercise can be played.
 pub const RATES: [u32; 4] = [1, 2, 5, 10];
@@ -33,7 +34,9 @@ pub enum Screen {
 }
 
 pub struct Simulator {
+    /// What the main window shows.
     pub screen: Screen,
+    pub second: SecondWindow,
     pub radar: Scanner,
     pub radar_screen: RadarScreen,
     pub outside: OutsideView,
@@ -55,6 +58,7 @@ impl Default for Simulator {
         let exercise = library::open_sea(ShipModel::Container);
         Self {
             screen: Screen::Bridge,
+            second: SecondWindow::default(),
             radar: Scanner::default(),
             radar_screen: RadarScreen::default(),
             outside: OutsideView::default(),
@@ -145,7 +149,7 @@ impl Simulator {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        self.shortcuts(ui);
+        self.shortcuts(Window::Main, ui);
         session_bar::show(self, ui);
         self.show(self.screen, ui);
         match self.debrief.show(&self.world, &self.exercise, ui.ctx()) {
@@ -158,10 +162,11 @@ impl Simulator {
         }
     }
 
-    fn show(&mut self, screen: Screen, ui: &mut egui::Ui) {
+    /// Draws a screen in the space left.
+    pub fn show(&mut self, screen: Screen, ui: &mut egui::Ui) {
         match screen {
             Screen::Bridge => {
-                for (screen, place) in self.split.places(ui) {
+                for (screen, place) in self.split.places(ui, self.second.screen) {
                     let space = UiBuilder::new().max_rect(place).id_salt(screen);
                     let mut part = ui.new_child(space);
                     part.set_clip_rect(place.intersect(ui.clip_rect()));
@@ -187,32 +192,35 @@ impl Simulator {
             }
             Screen::Radar => {
                 if self.radar_screen.show(&self.world, &mut self.radar, ui) {
-                    self.screen = Screen::Bridge;
+                    if self.second.screen == Some(Screen::Radar) {
+                        self.second.screen = None;
+                    } else {
+                        self.screen = Screen::Bridge;
+                    }
                 }
             }
         }
     }
 
-    fn shortcuts(&mut self, ui: &egui::Ui) {
+    pub fn shortcuts(&mut self, window: Window, ui: &egui::Ui) {
         // Keys belong to the text field while one is being edited.
         if ui.ctx().egui_wants_keyboard_input() {
             return;
         }
         let pressed = |key| ui.input(|i| i.key_pressed(key));
-        if pressed(Key::B) {
-            self.screen = Screen::Bridge;
+        for (key, screen) in [
+            (Key::B, Screen::Bridge),
+            (Key::V, Screen::Outside),
+            (Key::C, Screen::Conning),
+            (Key::R, Screen::Radar),
+            (Key::I, Screen::Instructor),
+        ] {
+            if pressed(key) {
+                self.choose(window, screen, ui.ctx());
+            }
         }
-        if pressed(Key::V) {
-            self.screen = Screen::Outside;
-        }
-        if pressed(Key::C) {
-            self.screen = Screen::Conning;
-        }
-        if pressed(Key::R) {
-            self.screen = Screen::Radar;
-        }
-        if pressed(Key::I) {
-            self.screen = Screen::Instructor;
+        if pressed(Key::D) {
+            self.toggle_second_window();
         }
         let own = &mut self.world.own;
         if pressed(Key::ArrowUp) {

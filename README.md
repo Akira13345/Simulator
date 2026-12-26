@@ -19,6 +19,7 @@ cargo run --release
 | B | Passerelle : vue extérieure, radar et conduite ensemble |
 | V, C, R | Vue extérieure, écran de conduite ou radar en grand |
 | I | Instructeur : exercices, carte, météo et pannes |
+| D | Deux écrans : ouvre ou ferme la deuxième fenêtre |
 | J | Jumelles, dans la vue extérieure |
 | ↑ ↓ | Télégraphe machine |
 | ← → | Barre, par pas de 5° |
@@ -42,6 +43,13 @@ restent toujours visibles, et les boutons du bas appellent les panneaux.
 
 Laisser la souris sur un bouton affiche une explication en français. Les feux du
 navire sont éteints au départ : les allumer dans **Signals** la nuit et par brume.
+
+### Deux écrans
+
+Le bouton **2 écrans** (touche D) ouvre le radar dans une deuxième fenêtre, sur l'autre
+écran s'il y en a un ; la vue extérieure et la conduite restent dans la première. La
+barre du bas de chaque fenêtre permet de changer ce qu'elle montre. Les touches
+fonctionnent dans les deux fenêtres.
 
 ### Exercices
 

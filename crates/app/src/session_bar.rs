@@ -6,6 +6,7 @@ use sim::ShipModel;
 use crate::format;
 use crate::instructor::model_name;
 use crate::simulator::{RATES, Screen, Simulator};
+use crate::windows::Window;
 
 const SCREENS: [(Screen, &str, &str); 5] = [
     (Screen::Bridge, "Passerelle", "B"),
@@ -26,8 +27,19 @@ fn contents(sim: &mut Simulator, ui: &mut Ui) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         for (screen, name, key) in SCREENS {
-            ui.selectable_value(&mut sim.screen, screen, name)
+            let button = ui
+                .selectable_label(sim.screen == screen, name)
                 .on_hover_text(format!("Touche {key}"));
+            if button.clicked() {
+                sim.choose(Window::Main, screen, ui.ctx());
+            }
+        }
+        let is_open = sim.second.screen.is_some();
+        let button = ui.selectable_label(is_open, "2 écrans").on_hover_text(
+            "Touche D : le radar dans une deuxième fenêtre, la navigation dans celle-ci",
+        );
+        if button.clicked() {
+            sim.toggle_second_window();
         }
         ui.separator();
         let label = if sim.paused { "Reprendre" } else { "Pause" };
